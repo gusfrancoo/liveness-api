@@ -1,0 +1,77 @@
+# Portfolio API
+
+API Java independente para autenticação JWT e controle de acesso relacional. Java 21, Spring Boot 4.1.2, Spring Security, PostgreSQL, Flyway, Lombok e MapStruct.
+
+## Executar localmente
+
+Requisitos: JDK 21, Docker e PowerShell. O Maven Wrapper está incluído. Se o Java padrão for outra versão, configure `JAVA_HOME` e o PATH apenas no terminal usado para executar o projeto.
+
+```powershell
+Copy-Item .env.example .env
+# Edite DB_PASSWORD no .env e escolha uma senha local.
+docker compose up -d postgres
+java scripts/GenerateJwtKeys.java
+```
+
+Para criar a primeira conta, configure no `.env`:
+
+```dotenv
+BOOTSTRAP_ADMIN_ENABLED=true
+BOOTSTRAP_ADMIN_NAME=Administrador
+BOOTSTRAP_ADMIN_EMAIL=seu-email
+BOOTSTRAP_ADMIN_PASSWORD=sua-senha-local
+```
+
+A senha precisa ter pelo menos 12 caracteres e no máximo 72 bytes UTF-8. Não use os textos acima literalmente. O arquivo `.env` e as chaves em `.secrets` são locais e ignorados pelo Git.
+
+```powershell
+.\mvnw.cmd spring-boot:run
+```
+
+Após criar o administrador, desative o bootstrap e remova sua senha em texto do `.env`. O bootstrap é idempotente: uma conta ADMIN ativa existente mantém a senha; uma conta conflitante não é promovida. O gerador de chaves recusa sobrescrever arquivos existentes.
+
+A API escuta em `127.0.0.1:8081`; o PostgreSQL do Compose em `127.0.0.1:5433`. Porta, origem CORS e conexão podem ser alteradas por configuração. O `.env` é lido pelo Compose e pelo Spring; variáveis de ambiente do processo têm precedência sobre a configuração Spring.
+
+## Contratos implementados
+
+| Método | Caminho | Acesso |
+| --- | --- | --- |
+| GET | `/actuator/health` | Público, sem detalhes internos. |
+| POST | `/api/v1/auth/login` | Email e senha; retorna `tokenType`, `accessToken`, `expiresIn`. |
+| GET | `/api/v1/users/me` | Bearer JWT e permissão `account:read`. |
+
+Login recebe `{"email":"...","password":"..."}`. JWT RSA/RS256 com duração padrão de 15 minutos. Não há refresh token nem endpoint de revogação individual. Desativação da conta e remoção das permissões são verificadas no banco a cada chamada.
+
+`/users/me` retorna id, nome, email, perfis e permissões efetivas. A API nunca devolve hash de senha. ADMIN é um registro do banco e recebe permissões explícitas; não existe bypass universal por nome de perfil.
+
+Erros de validação e segurança usam `ApiErrorResponse`: timestamp, status, code, message, path, traceId e errors por campo. `X-Request-Id` permite relacionar uma resposta aos logs. Códigos HTTP: 400 para validação, 401 para autenticação e 403 para autorização.
+
+OpenAPI e Swagger estão desabilitados por padrão. `API_DOCS_ENABLED=true` habilita as rotas `/v3/api-docs` e `/swagger-ui/index.html`, protegidas por ADMIN. O JSON pode ser consultado enviando o mesmo Bearer JWT; habilitar a documentação não libera o acesso anonimamente.
+
+## Organização
+
+- `modules/auth`: requests/responses, login e emissão do JWT.
+- `modules/users`: entidade, repository, serviço, controller e mapper.
+- `modules/accesscontrol`: perfis, permissões e consultas dos vínculos.
+- `security`: configuração, carregamento da conta atual e handlers de segurança.
+- `common`: persistência compartilhada, wrapper de erro e handler global.
+- `db/migration`: schema com cinco tabelas e seed ADMIN/account:read.
+
+Os services recebem dependências `final` em um único construtor com `@Autowired`. Não há injeção por campos no código de produção. Requests e responses são separados, e entidades JPA não constituem o contrato HTTP.
+
+## Validar
+
+```powershell
+.\mvnw.cmd spotless:apply
+.\mvnw.cmd verify
+```
+
+`verify` confere a formatação, executa testes com PostgreSQL 17.12 via Testcontainers e empacota a aplicação. Os testes geram chaves temporárias e credenciais fictícias próprias; não precisam de `.env`, banco de desenvolvimento nem API Python. Docker precisa estar disponível: os testes não são pulados silenciosamente.
+
+Os testes cobrem login, JWT inválido/expirado, issuer/audience, autorização com o mesmo token após remoção de vínculos, usuário inativo, união de perfis, constraints, bootstrap, validação HTTP e CORS.
+
+## Escopo e próximos incrementos
+
+CRUD e telas de usuários/perfis/permissões, integração de autenticação no frontend e chamadas ao serviço facial continuam pendentes. O frontend e a API Python não foram alterados. Antes de exposição pública, implementar limitação de tentativas de login e revisar HTTPS, provisionamento de chaves e operação; o padrão atual é uso local.
+
+Planejamento e acompanhamento em [docs/PLANO-API-JAVA-SPRING.md](docs/PLANO-API-JAVA-SPRING.md), [modelo RBAC](docs/MODELO-RELACIONAL-RBAC.md) e [progresso](docs/PROGRESSO.md).
