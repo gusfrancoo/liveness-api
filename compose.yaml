@@ -1,5 +1,37 @@
 name: portfolio-api
 services:
+  api-java:
+    build:
+      context: .
+    image: portfolio-api:local
+    environment:
+      SERVER_ADDRESS: 0.0.0.0
+      SERVER_PORT: 8081
+      DB_URL: jdbc:postgresql://postgres:5432/${DB_NAME:-portfolio}
+      DB_USERNAME: ${DB_USERNAME:-portfolio}
+      DB_PASSWORD: ${DB_PASSWORD:?Defina DB_PASSWORD no arquivo .env}
+      JWT_PRIVATE_KEY: file:/run/secrets/jwt_private_key
+      JWT_PUBLIC_KEY: file:/run/secrets/jwt_public_key
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000}
+      API_DOCS_ENABLED: ${API_DOCS_ENABLED:-false}
+      BOOTSTRAP_ADMIN_ENABLED: ${BOOTSTRAP_ADMIN_ENABLED:-false}
+      BOOTSTRAP_ADMIN_NAME: ${BOOTSTRAP_ADMIN_NAME:-Administrador}
+      BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-}
+      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
+    ports:
+      - "127.0.0.1:${API_PORT:-8081}:8081"
+    secrets:
+      - jwt_private_key
+      - jwt_public_key
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "--max-time", "3", "http://127.0.0.1:8081/actuator/health"]
+      interval: 10s
+      timeout: 5s
+      start_period: 40s
+      retries: 6
   postgres:
     image: postgres:17.12-alpine
     environment:
@@ -7,7 +39,7 @@ services:
       POSTGRES_USER: ${DB_USERNAME:-portfolio}
       POSTGRES_PASSWORD: ${DB_PASSWORD:?Defina DB_PASSWORD no arquivo .env}
     ports:
-      - "127.0.0.1:5433:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5433}:5432"
     volumes:
       - portfolio-data:/var/lib/postgresql/data
     healthcheck:
@@ -17,3 +49,8 @@ services:
       retries: 10
 volumes:
   portfolio-data:
+secrets:
+  jwt_private_key:
+    file: ${JWT_PRIVATE_KEY_FILE:-./.secrets/private.pem}
+  jwt_public_key:
+    file: ${JWT_PUBLIC_KEY_FILE:-./.secrets/public.pem}

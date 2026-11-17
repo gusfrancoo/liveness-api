@@ -36,3 +36,24 @@ Limites e próximos incrementos:
 - API Python, modelos e Milvus permanecem sem alterações; nenhuma chamada facial foi adicionada.
 - Limitação de tentativas de login, HTTPS e provisionamento de chaves devem anteceder exposição pública. A aplicação está configurada para localhost.
 - Não foi criado repositório remoto nem executado push.
+
+## Execução Java + PostgreSQL no Compose — 17/11/2026
+
+Adicionados Dockerfile com build em estágios e runtime JRE 21 sem privilégios, `.dockerignore` com whitelist e serviço `api-java` no Compose. PostgreSQL e Java são containers separados na mesma rede. A API aguarda o banco saudável; ambos possuem health checks e as portas publicadas continuam limitadas ao localhost.
+
+As chaves JWT são montadas como secrets em tempo de execução. Fontes, Maven, `.env` e chaves não integram a imagem final. O volume `portfolio-data` mantém os dados entre recriações. Portas do host são configuráveis, e a execução somente do PostgreSQL para uso da IDE foi preservada.
+
+Validações concluídas:
+
+- `docker compose config --quiet`: configuração válida.
+- Build real da imagem a partir dos fontes concluído.
+- `mvnw.cmd verify`: 13 testes aprovados, zero falhas/erros/pulados; formatação e empacotamento aprovados.
+- Modo somente PostgreSQL iniciado com sucesso mesmo com caminhos de secrets inexistentes.
+- Java e PostgreSQL ficaram healthy com `docker compose up -d --wait`.
+- HTTP real pela porta publicada: health UP, login, perfil ADMIN/account:read, 401 sem token e contratos OpenAPI autenticados.
+- Confirmados UID 10001 no runtime e ausência de fontes, Maven e secrets na imagem sem os mounts de execução.
+- Após `down` sem remoção do volume e novo `up`, login retornou a mesma conta; banco permaneceu com um único usuário, sem duplicação pelo bootstrap.
+
+A validação usou projeto Compose, portas, credenciais e chaves temporários. Ao final, somente os containers, a rede e o volume desse projeto isolado foram removidos. Nenhum `.env` ou banco de desenvolvimento foi criado ou substituído. A imagem local permanece disponível.
+
+O README descreve execução completa e pela IDE. Python/Milvus e integração frontend continuam fora desta entrega; não houve mudança nos fontes Java nem nos repositórios Python/frontend.

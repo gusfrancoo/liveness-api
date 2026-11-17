@@ -2,14 +2,13 @@
 
 API Java independente para autenticação JWT e controle de acesso relacional. Java 21, Spring Boot 4.1.2, Spring Security, PostgreSQL, Flyway, Lombok e MapStruct.
 
-## Executar localmente
+## Preparar a configuração local
 
-Requisitos: JDK 21, Docker e PowerShell. O Maven Wrapper está incluído. Se o Java padrão for outra versão, configure `JAVA_HOME` e o PATH apenas no terminal usado para executar o projeto.
+Requisitos: Docker com Compose e JDK 21 para gerar as chaves ou executar pela IDE. A imagem da API faz o próprio build com JDK 21 e Maven Wrapper. Se o Java padrão for outra versão, configure `JAVA_HOME` e o PATH apenas no terminal usado para executar o projeto.
 
 ```powershell
 Copy-Item .env.example .env
 # Edite DB_PASSWORD no .env e escolha uma senha local.
-docker compose up -d postgres
 java scripts/GenerateJwtKeys.java
 ```
 
@@ -24,13 +23,40 @@ BOOTSTRAP_ADMIN_PASSWORD=sua-senha-local
 
 A senha precisa ter pelo menos 12 caracteres e no máximo 72 bytes UTF-8. Não use os textos acima literalmente. O arquivo `.env` e as chaves em `.secrets` são locais e ignorados pelo Git.
 
+Após criar o administrador, desative o bootstrap e remova sua senha em texto do `.env`. O bootstrap é idempotente: uma conta ADMIN ativa existente mantém a senha; uma conta conflitante não é promovida. O gerador de chaves recusa sobrescrever arquivos existentes.
+
+## Executar Java e PostgreSQL no Docker
+
 ```powershell
+docker compose up -d --build --wait
+docker compose ps
+Invoke-RestMethod http://localhost:8081/actuator/health
+```
+
+São dois containers independentes na mesma rede. A API aguarda o health check do PostgreSQL, executa as migrations e fica disponível em `127.0.0.1:8081`. O banco é publicado em `127.0.0.1:5433`. `API_PORT` e `POSTGRES_PORT` alteram somente as portas do host; internamente a API usa `postgres:5432` e escuta em `0.0.0.0:8081` para receber o encaminhamento do Docker.
+
+A imagem final roda como usuário sem privilégios, contém o JAR e o JRE, e não inclui Maven, fontes, `.env` ou chaves. A whitelist do `.dockerignore` limita o contexto de build. As chaves são montadas como secrets somente no container Java, em `/run/secrets`, a partir de `JWT_PRIVATE_KEY_FILE` e `JWT_PUBLIC_KEY_FILE`. Em hosts Linux, os arquivos precisam permitir leitura pelo usuário do container (UID 10001); a montagem local de secrets preserva as permissões do arquivo de origem.
+
+```powershell
+docker compose logs -f api-java
+docker compose down
+```
+
+`down` remove os containers e a rede, preservando o volume `portfolio-data`. Evite `down -v` se quiser manter os usuários e demais dados. Para aplicar mudanças de configuração, execute novamente `docker compose up -d`; para alterações de código, inclua `--build`.
+
+O Dockerfile empacota sem executar os testes que precisam de Docker. A validação completa continua sendo `mvnw.cmd verify`, executada separadamente com Testcontainers.
+
+## Executar Java pela IDE ou Maven
+
+```powershell
+docker compose stop api-java
+docker compose up -d --wait postgres
 .\mvnw.cmd spring-boot:run
 ```
 
-Após criar o administrador, desative o bootstrap e remova sua senha em texto do `.env`. O bootstrap é idempotente: uma conta ADMIN ativa existente mantém a senha; uma conta conflitante não é promovida. O gerador de chaves recusa sobrescrever arquivos existentes.
+No primeiro uso, pode omitir `stop api-java`. Nesse modo, somente o PostgreSQL roda em container; o Java usa `DB_URL` e os caminhos `JWT_PRIVATE_KEY`/`JWT_PUBLIC_KEY` do `.env`. Se mudar `POSTGRES_PORT`, ajuste também a porta de `DB_URL` para a execução pela IDE. Pare a API da IDE antes de voltar a subir `api-java` na mesma porta.
 
-A API escuta em `127.0.0.1:8081`; o PostgreSQL do Compose em `127.0.0.1:5433`. Porta, origem CORS e conexão podem ser alteradas por configuração. O `.env` é lido pelo Compose e pelo Spring; variáveis de ambiente do processo têm precedência sobre a configuração Spring.
+O `.env` é lido pelo Compose e pelo Spring; variáveis de ambiente do processo têm precedência sobre a configuração Spring. No Compose, a URL interna do banco e o endereço de escuta do Java são definidos explicitamente, para não herdar os endereços de localhost usados na IDE.
 
 ## Contratos implementados
 
