@@ -102,7 +102,10 @@ class PortfolioApiApplicationTests {
                         "{\"email\":\"admin@example.test\",\"password\":\"test-password-12345\"}"))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.tokenType").value("Bearer"))
-            .andExpect(jsonPath("$.expiresIn").value(900))
+            .andExpect(jsonPath("$.accessToken").isNotEmpty())
+            .andExpect(jsonPath("$.expiresIn").value(7200))
+            .andExpect(
+                header().string("Cache-Control", org.hamcrest.Matchers.containsString("no-store")))
             .andReturn()
             .getResponse()
             .getContentAsString();
@@ -133,6 +136,10 @@ class PortfolioApiApplicationTests {
     String token = login();
     mvc.perform(get("/api/v1/users/me").header("Authorization", "Bearer " + token))
         .andExpect(status().isOk())
+        .andExpect(
+            jsonPath("$.id")
+                .value(users.findByEmail("admin@example.test").orElseThrow().getId().toString()))
+        .andExpect(jsonPath("$.name").value("Test Admin"))
         .andExpect(jsonPath("$.email").value("admin@example.test"))
         .andExpect(jsonPath("$.roles[0]").value("ADMIN"))
         .andExpect(jsonPath("$.permissions[0]").value("account:read"))
@@ -352,6 +359,49 @@ class PortfolioApiApplicationTests {
                 .header("Origin", "https://untrusted.example")
                 .header("Access-Control-Request-Method", "GET"))
         .andExpect(status().isForbidden());
+  }
+
+  @Test
+  void browserCanLoginAndReadProfileWithBearerWithoutCookies() throws Exception {
+    String origin = "http://localhost:3000";
+
+    mvc.perform(
+            options("/api/v1/auth/login")
+                .header("Origin", origin)
+                .header("Access-Control-Request-Method", "POST")
+                .header("Access-Control-Request-Headers", "Content-Type"))
+        .andExpect(status().isOk())
+        .andExpect(header().string("Access-Control-Allow-Origin", origin))
+        .andExpect(header().doesNotExist("Access-Control-Allow-Credentials"));
+
+    String response =
+        mvc.perform(
+                post("/api/v1/auth/login")
+                    .header("Origin", origin)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(
+                        mapper.writeValueAsString(
+                            Map.of(
+                                "email", "ADMIN@EXAMPLE.TEST", "password", "test-password-12345"))))
+            .andExpect(status().isOk())
+            .andExpect(header().string("Access-Control-Allow-Origin", origin))
+            .andExpect(header().doesNotExist("Set-Cookie"))
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+
+    String token = mapper.readTree(response).get("accessToken").asString();
+    mvc.perform(
+            get("/api/v1/users/me")
+                .header("Origin", origin)
+                .header("Authorization", "Bearer " + token))
+        .andExpect(status().isOk())
+        .andExpect(header().string("Access-Control-Allow-Origin", origin))
+        .andExpect(header().string("Access-Control-Expose-Headers", "X-Request-Id"))
+        .andExpect(
+            header().string("Cache-Control", org.hamcrest.Matchers.containsString("no-store")))
+        .andExpect(header().doesNotExist("Set-Cookie"))
+        .andExpect(jsonPath("$.email").value("admin@example.test"));
   }
 
   @Test

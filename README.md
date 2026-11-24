@@ -66,7 +66,7 @@ O `.env` é lido pelo Compose e pelo Spring; variáveis de ambiente do processo 
 | POST | `/api/v1/auth/login` | Email e senha; retorna `tokenType`, `accessToken`, `expiresIn`. |
 | GET | `/api/v1/users/me` | Bearer JWT e permissão `account:read`. |
 
-Login recebe `{"email":"...","password":"..."}`. JWT RSA/RS256 com duração padrão de 15 minutos. Não há refresh token nem endpoint de revogação individual. Desativação da conta e remoção das permissões são verificadas no banco a cada chamada.
+Login recebe `{"email":"...","password":"..."}`. JWT RSA/RS256 com duração padrão de 2 horas. Não há refresh token nem endpoint de revogação individual. Desativação da conta e remoção das permissões são verificadas no banco a cada chamada.
 
 `/users/me` retorna id, nome, email, perfis e permissões efetivas. A API nunca devolve hash de senha. ADMIN é um registro do banco e recebe permissões explícitas; não existe bypass universal por nome de perfil.
 

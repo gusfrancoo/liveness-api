@@ -1,5 +1,12 @@
 # Progresso da implementação
 
+## Duração da sessão — 24/11/2026
+
+A duração padrão do JWT passou de 15 minutos para 2 horas (`app.jwt.ttl: 2h`),
+conforme solicitado. O teste de login verifica `expiresIn: 7200`. Maven `verify`
+aprovado com 14 testes, sem falhas, erros ou testes pulados. Tokens já emitidos
+mantêm a expiração original; é necessário novo login para receber o novo prazo.
+
 ## Entrega inicial — 17/11/2026
 
 Repositório próprio `portifolio-dev-api`, Java 21 e Spring Boot 4.1.2, criado a partir do Spring Initializr oficial. Maven Wrapper, PostgreSQL local em Docker Compose, Flyway, Spring Security, Lombok, MapStruct, springdoc e Spotless configurados.
@@ -57,3 +64,37 @@ Validações concluídas:
 A validação usou projeto Compose, portas, credenciais e chaves temporários. Ao final, somente os containers, a rede e o volume desse projeto isolado foram removidos. Nenhum `.env` ou banco de desenvolvimento foi criado ou substituído. A imagem local permanece disponível.
 
 O README descreve execução completa e pela IDE. Python/Milvus e integração frontend continuam fora desta entrega; não houve mudança nos fontes Java nem nos repositórios Python/frontend.
+
+## Integração de login no frontend — 23/11/2026
+
+O projeto irmão `portifolio-dev` passou a consumir os contratos existentes de
+`POST /api/v1/auth/login` e `GET /api/v1/users/me`. Não foi necessário criar outros
+endpoints nem alterar o schema, as regras de autenticação ou o RBAC. A consulta
+`users/me` identifica a conta durante o login; a tela de perfil fica para uma etapa
+posterior, usando a opção já existente no popup da sidebar. JWT permanece somente
+em memória no frontend, sem cookies, refresh token ou persistência entre recarregamentos.
+
+No backend, ampliada a cobertura de integração do contrato consumido pela tela:
+presença de token, identificador e nome da conta, headers sem cache, preflight de
+login e fluxo com Origin/Bearer, sem Set-Cookie ou credenciais CORS. Login com
+email em maiúsculas confirma a normalização já existente.
+
+Validação com JDK 21.0.11 e Docker:
+
+```powershell
+.\mvnw.cmd -B -ntp spotless:apply verify
+```
+
+Resultado: BUILD SUCCESS; 14 testes, zero falhas, erros ou testes pulados.
+Spotless aplicou a formatação do teste alterado.
+
+Também foram observados no Chrome login real, erro de credenciais, consulta do
+conta autenticada e logout local, com API Java e PostgreSQL isolados para revisão. Banco,
+chaves e credenciais de desenvolvimento não foram criados nem substituídos.
+O temporizador de expiração do frontend não foi observado até o fim porque a
+automação do navegador foi interrompida com Escape; os testes da API continuam
+cobrindo rejeição de JWT expirado.
+
+Tela de perfil, CRUD administrativo e integração Python/Milvus permanecem pendentes.
+O trabalho foi limitado ao login para revisão antes de iniciar o próximo item.
+As alterações desta entrega foram deixadas sem commit para revisão do usuário.

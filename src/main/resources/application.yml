@@ -36,7 +36,7 @@ app:
   jwt:
     issuer: portfolio-api
     audience: portfolio-web
-    ttl: 15m
+    ttl: 2h
     private-key: ${JWT_PRIVATE_KEY:file:./.secrets/private.pem}
     public-key: ${JWT_PUBLIC_KEY:file:./.secrets/public.pem}
   security:
