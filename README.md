@@ -65,6 +65,7 @@ O `.env` é lido pelo Compose e pelo Spring; variáveis de ambiente do processo 
 | GET | `/actuator/health` | Público, sem detalhes internos. |
 | POST | `/api/v1/auth/login` | Email e senha; retorna `tokenType`, `accessToken`, `expiresIn`. |
 | GET | `/api/v1/users/me` | Bearer JWT e permissão `account:read`. |
+| POST | `/api/v1/users/me/face` | Bearer JWT e `faces:register`; multipart `selfie` JPEG/PNG até 5 MB. |
 
 Login recebe `{"email":"...","password":"..."}`. JWT RSA/RS256 com duração padrão de 2 horas. Não há refresh token nem endpoint de revogação individual. Desativação da conta e remoção das permissões são verificadas no banco a cada chamada.
 
@@ -75,6 +76,8 @@ Erros de validação e segurança usam `ApiErrorResponse`: timestamp, status, co
 OpenAPI e Swagger estão desabilitados por padrão. `API_DOCS_ENABLED=true` habilita as rotas `/v3/api-docs` e `/swagger-ui/index.html`, protegidas por ADMIN. O JSON pode ser consultado enviando o mesmo Bearer JWT; habilitar a documentação não libera o acesso anonimamente.
 
 ## Organização
+
+Contrato da coleta e configuração do Python: [API de coleta facial](docs/API-COLETA-FACIAL.md).
 
 - `modules/auth`: requests/responses, login e emissão do JWT.
 - `modules/users`: entidade, repository, serviço, controller e mapper.
@@ -98,6 +101,6 @@ Os testes cobrem login, JWT inválido/expirado, issuer/audience, autorização c
 
 ## Escopo e próximos incrementos
 
-CRUD e telas de usuários/perfis/permissões, integração de autenticação no frontend e chamadas ao serviço facial continuam pendentes. O frontend e a API Python não foram alterados. Antes de exposição pública, implementar limitação de tentativas de login e revisar HTTPS, provisionamento de chaves e operação; o padrão atual é uso local.
+O cadastro facial por foto pode ser encaminhado ao Python pela API Java. Comparação facial, prova de vida e CRUD administrativo continuam pendentes. O frontend já possui login/perfil, mas a coleta ainda precisa consumir a nova rota. Frontend e Python não foram alterados nesta entrega. Antes de exposição pública, implementar limitação de tentativas de login e revisar HTTPS, provisionamento de chaves e operação; o padrão atual é uso local.
 
 Planejamento e acompanhamento em [docs/PLANO-API-JAVA-SPRING.md](docs/PLANO-API-JAVA-SPRING.md), [modelo RBAC](docs/MODELO-RELACIONAL-RBAC.md) e [progresso](docs/PROGRESSO.md).

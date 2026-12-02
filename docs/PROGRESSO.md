@@ -98,3 +98,61 @@ cobrindo rejeição de JWT expirado.
 Tela de perfil, CRUD administrativo e integração Python/Milvus permanecem pendentes.
 O trabalho foi limitado ao login para revisão antes de iniciar o próximo item.
 As alterações desta entrega foram deixadas sem commit para revisão do usuário.
+
+## Execucao local pelo VS Code - 02/12/2026
+
+Configurada a execucao local para reutilizar o banco portfolio_review no container
+portfolio-postgres existente. O .env, as chaves JWT e a configuracao de execucao
+ficam locais e ignorados pelo Git. O Play usa JDK 21 e carrega o .env.
+O banco deve estar iniciado no Docker antes de executar a API.
+
+Validacao: inicializacao real com JDK 21, conexao ao banco existente e
+GET /actuator/health retornando HTTP 200 com status UP. A API de verificacao foi
+encerrada para liberar a porta 8081 ao Play do usuario. O botao da extensao nao
+foi acionado por automacao. Nenhum fonte Java ou dado de usuario foi alterado.
+
+## Orquestracao Java do cadastro facial por foto - 02/12/2026
+
+Implementado POST /api/v1/users/me/face, autenticado, multipart selfie JPEG/PNG
+ate 5 MB. O Java usa UUID/nome da conta atual e FACE_ENTERPRISE_ID do servidor
+para chamar POST /api/save no Python. O retorno publico contem identifier.
+Migration V3 adiciona faces:register e concede a permissao explicitamente ao ADMIN.
+Erros de upload/dependencia usam ApiErrorResponse; chamadas possuem timeout e
+nao repetem automaticamente o salvamento. Nenhuma imagem e persistida no Java.
+Contrato, configuracao, organizacao e limites em API-COLETA-FACIAL.md.
+
+Validacao: mvnw.cmd -o -B -ntp spotless:apply verify, JDK 21.0.11 e Docker.
+BUILD SUCCESS; 20 testes, zero falhas, erros ou pulados. PostgreSQL real via
+Testcontainers e servidor HTTP de teste representando o Python. Cobertos multipart,
+identidade derivada do principal, campos forjados, permissao atual com mesmo JWT,
+upload invalido, rejeicao/erro/resposta invalida do Python, timeout sem retry e
+indisponibilidade de conexao. A migration V3 foi aplicada no banco isolado de testes.
+
+Limites: nao foram executadas inferencia nem gravacao no Milvus real. Python e
+frontend nao foram alterados por esta entrega. A coleta criada em paralelo no
+frontend ja envia selfie JPEG e Bearer; falta informar endpoint no FaceEnrollment.
+Nao implementados comparacao, prova de vida, substituicao ou idempotencia do cadastro.
+O endpoint Python atual nao aplica o helper Basic Auth; acesso direto deve ficar
+restrito ao ambiente interno/local. Nenhum commit realizado.
+
+## Legibilidade da orquestracao facial - 02/12/2026
+
+Renomeados os metodos publicos enroll para save no controller e no service.
+FaceProcessingClient.save agora coordena metodos privados para multipart,
+parte da foto/headers, chamada HTTP, validacao da resposta e traducao dos erros.
+O service separa validacao e leitura da foto, evitando chamadas aninhadas.
+Preservadas as separacoes visuais dos blocos e o formatador existente.
+Documentado que AccountPrincipal e resolvido pelo Spring a partir do JWT e
+carregado do banco, sem envio desse objeto pelo frontend.
+
+Validacao: mvnw.cmd -o -B -ntp spotless:apply verify com JDK 21 e Docker:
+BUILD SUCCESS; 20 testes aprovados, zero falhas, erros ou pulados. Contrato HTTP,
+permissoes e comportamento de integracao preservados. Nao executada inferencia
+real no Python/Milvus nesta refatoracao. Sem commits.
+
+## Nome do metodo de envio ao Python - 02/12/2026
+
+Renomeado FaceProcessingClient.save para send, com atualizacao do service, teste
+e contrato documentado. Controller e service mantem save. Sem mudanca de comportamento.
+Validacao: mvnw.cmd -o -B -ntp verify com JDK 21 e Docker: BUILD SUCCESS;
+20 testes, zero falhas, erros ou pulados. Sem commits.

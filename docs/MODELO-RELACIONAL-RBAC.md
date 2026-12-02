@@ -54,7 +54,8 @@ Padrão: `<recurso>:<ação>`. O recurso identifica a funcionalidade protegida, 
 | `users:deactivate` | Desativar usuário. | Futuro. |
 | `roles:read` / `roles:manage` | Consultar/administrar perfis e seus vínculos. | Futuro. |
 | `users:assign-roles` | Alterar perfis de usuários; separada de edição dos dados básicos. | Futuro. |
-| `faces:register` / `faces:verify` | Operações de cadastro e verificação facial. | Fora da etapa atual. |
+| `faces:register` | Cadastrar a própria face via `/api/v1/users/me/face`. | Migration V3; atribuída explicitamente ao ADMIN. |
+| `faces:verify` | Verificar a identidade facial. | Futuro; não cadastrada no seed. |
 
 Não criar tabela de módulos, funcionalidades ou menus agora. O code permite agrupar permissões por recurso na interface quando essa tela existir. Se surgir necessidade real de hierarquia e metadados de módulos, adicionar por migration posteriormente.
 
