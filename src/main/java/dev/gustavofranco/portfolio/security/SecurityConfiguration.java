@@ -64,6 +64,8 @@ public class SecurityConfiguration {
                 .hasRole("ADMIN")
                 .requestMatchers(HttpMethod.GET, "/api/v1/users/me")
                 .authenticated()
+                .requestMatchers(HttpMethod.POST, "/api/v1/users/me/face")
+                .authenticated()
                 .anyRequest()
                 .denyAll())
         .exceptionHandling(ex -> ex.authenticationEntryPoint(errors).accessDeniedHandler(errors))

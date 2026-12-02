@@ -4,15 +4,21 @@ import static org.assertj.core.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+import com.sun.net.httpserver.HttpServer;
 import dev.gustavofranco.portfolio.config.AdminBootstrap;
 import dev.gustavofranco.portfolio.config.BootstrapProperties;
 import dev.gustavofranco.portfolio.modules.accesscontrol.repository.RoleRepository;
 import dev.gustavofranco.portfolio.modules.users.repository.UserRepository;
 import jakarta.validation.Validator;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.security.KeyPairGenerator;
 import java.time.Instant;
 import java.util.*;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.DefaultApplicationArguments;
@@ -22,6 +28,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.jose.jws.SignatureAlgorithm;
 import org.springframework.security.oauth2.jwt.*;
@@ -42,6 +49,20 @@ import tools.jackson.databind.ObjectMapper;
 class PortfolioApiApplicationTests {
   private static final String ROLE_ID = "10000000-0000-0000-0000-000000000001";
   private static final String PERMISSION_ID = "20000000-0000-0000-0000-000000000001";
+  private static final String FACE_PERMISSION_ID = "20000000-0000-0000-0000-000000000002";
+  private static final String FACE_PATH = "/api/v1/users/me/face";
+  private static final byte[] PHOTO =
+      Base64.getDecoder()
+          .decode(
+              "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWQAAAABJRU5ErkJggg==");
+  private static HttpServer python;
+  private static ExecutorService pythonExecutor;
+  private static final AtomicInteger pythonCalls = new AtomicInteger();
+  private static volatile String pythonRequest;
+  private static volatile String pythonContentType;
+  private static volatile int pythonStatus = 200;
+  private static volatile String pythonResponse;
+  private static volatile long pythonDelay;
   @Autowired MockMvc mvc;
   @Autowired JdbcTemplate jdbc;
   @Autowired ObjectMapper mapper;
@@ -54,6 +75,33 @@ class PortfolioApiApplicationTests {
 
   @DynamicPropertySource
   static void keys(DynamicPropertyRegistry properties) throws Exception {
+    python = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+    pythonExecutor = Executors.newVirtualThreadPerTaskExecutor();
+    python.setExecutor(pythonExecutor);
+    python.createContext(
+        "/api/save",
+        exchange -> {
+          pythonCalls.incrementAndGet();
+          pythonRequest =
+              new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.ISO_8859_1);
+          pythonContentType = exchange.getRequestHeaders().getFirst("Content-Type");
+          int status = pythonStatus;
+          byte[] body = pythonResponse.getBytes(StandardCharsets.UTF_8);
+          try {
+            Thread.sleep(pythonDelay);
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            exchange.sendResponseHeaders(status, body.length);
+            exchange.getResponseBody().write(body);
+          } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+          } finally {
+            exchange.close();
+          }
+        });
+    python.start();
+    properties.add("app.faces.base-url", () -> "http://127.0.0.1:" + python.getAddress().getPort());
+    properties.add("app.faces.enterprise-id", () -> "portfolio-test");
+    properties.add("app.faces.read-timeout", () -> "1s");
     var generator = KeyPairGenerator.getInstance("RSA");
     generator.initialize(2048);
     var pair = generator.generateKeyPair();
@@ -69,6 +117,12 @@ class PortfolioApiApplicationTests {
     properties.add("app.jwt.public-key", () -> publicKey.toUri().toString());
   }
 
+  @AfterAll
+  static void stopPythonStub() {
+    if (python != null) python.stop(0);
+    if (pythonExecutor != null) pythonExecutor.shutdownNow();
+  }
+
   private static String pem(String type, byte[] bytes) {
     return "-----BEGIN "
         + type
@@ -81,16 +135,169 @@ class PortfolioApiApplicationTests {
 
   @BeforeEach
   void resetAccounts() {
+    pythonCalls.set(0);
+    pythonRequest = null;
+    pythonContentType = null;
+    pythonStatus = 200;
+    pythonResponse = "{\"status\":\"success\",\"result\":{\"identifier\":\"face-reference-123\"}}";
+    pythonDelay = 0;
     jdbc.update("delete from user_roles");
     jdbc.update("delete from users");
     jdbc.update("delete from role_permissions");
     jdbc.update("delete from roles where code <> 'ADMIN'");
-    jdbc.update("delete from permissions where code <> 'account:read'");
+    jdbc.update("delete from permissions where code not in ('account:read', 'faces:register')");
     jdbc.update(
         "insert into role_permissions(role_id, permission_id) values (?::uuid, ?::uuid)",
         ROLE_ID,
         PERMISSION_ID);
     bootstrap.run(new DefaultApplicationArguments());
+  }
+
+  private void grantFaceEnrollment() {
+    jdbc.update(
+        "insert into role_permissions(role_id, permission_id) values (?::uuid, ?::uuid)",
+        ROLE_ID,
+        FACE_PERMISSION_ID);
+  }
+
+  private MockMultipartFile photo() {
+    return new MockMultipartFile("selfie", "original.png", "image/png", PHOTO);
+  }
+
+  @Test
+  void faceEnrollmentForwardsPhotoAndAuthenticatedIdentityToPython() throws Exception {
+    grantFaceEnrollment();
+    String token = login();
+    String userId = users.findByEmail("admin@example.test").orElseThrow().getId().toString();
+    mvc.perform(
+            multipart(FACE_PATH)
+                .file(photo())
+                .param("external_user_id", "forged-user")
+                .param("name", "forged-name")
+                .param("id_enterprise", "forged-enterprise")
+                .header("Authorization", "Bearer " + token)
+                .header("Origin", "http://localhost:3000"))
+        .andExpect(status().isCreated())
+        .andExpect(jsonPath("$.identifier").value("face-reference-123"))
+        .andExpect(jsonPath("$.passwordHash").doesNotExist())
+        .andExpect(header().string("Access-Control-Allow-Origin", "http://localhost:3000"));
+    assertThat(pythonCalls.get()).isEqualTo(1);
+    assertThat(pythonContentType).startsWith("multipart/form-data;boundary=");
+    assertThat(pythonRequest)
+        .contains(
+            "name=\"selfie\"",
+            "filename=\"selfie.png\"",
+            "Content-Type: image/png",
+            new String(PHOTO, StandardCharsets.ISO_8859_1))
+        .doesNotContain("forged-user", "forged-name", "forged-enterprise", "test-password-12345");
+    assertPythonPart("external_user_id", userId);
+    assertPythonPart("name", "Test Admin");
+    assertPythonPart("id_enterprise", "portfolio-test");
+  }
+
+  private void assertPythonPart(String name, String expected) {
+    int part = pythonRequest.indexOf("name=\"" + name + "\"");
+    assertThat(part).isGreaterThanOrEqualTo(0);
+    int start = pythonRequest.indexOf("\r\n\r\n", part) + 4;
+    int end = pythonRequest.indexOf("\r\n--", start);
+    assertThat(pythonRequest.substring(start, end)).isEqualTo(expected);
+  }
+
+  @Test
+  void faceEnrollmentRequiresTokenAndCurrentPermissionEvenForAdmin() throws Exception {
+    mvc.perform(multipart(FACE_PATH).file(photo())).andExpect(status().isUnauthorized());
+    String token = login();
+    mvc.perform(multipart(FACE_PATH).file(photo()).header("Authorization", "Bearer " + token))
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+    grantFaceEnrollment();
+    mvc.perform(multipart(FACE_PATH).file(photo()).header("Authorization", "Bearer " + token))
+        .andExpect(status().isCreated());
+    jdbc.update("delete from role_permissions where permission_id = ?::uuid", FACE_PERMISSION_ID);
+    mvc.perform(multipart(FACE_PATH).file(photo()).header("Authorization", "Bearer " + token))
+        .andExpect(status().isForbidden());
+    assertThat(pythonCalls.get()).isEqualTo(1);
+  }
+
+  @Test
+  void faceEnrollmentRejectsMissingEmptyUnsupportedAndOversizedPhotosBeforeCallingPython()
+      throws Exception {
+    grantFaceEnrollment();
+    String bearer = "Bearer " + login();
+    mvc.perform(multipart(FACE_PATH).header("Authorization", bearer))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+    mvc.perform(
+            multipart(FACE_PATH)
+                .file(new MockMultipartFile("selfie", "photo.png", "image/png", new byte[0]))
+                .header("Authorization", bearer))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.code").value("INVALID_FACE_PHOTO"));
+    mvc.perform(
+            multipart(FACE_PATH)
+                .file(new MockMultipartFile("selfie", "photo.gif", "image/gif", PHOTO))
+                .header("Authorization", bearer))
+        .andExpect(status().isUnsupportedMediaType())
+        .andExpect(jsonPath("$.code").value("UNSUPPORTED_IMAGE_TYPE"));
+    mvc.perform(
+            multipart(FACE_PATH)
+                .file(
+                    new MockMultipartFile(
+                        "selfie", "photo.png", "image/png", new byte[5 * 1024 * 1024 + 1]))
+                .header("Authorization", bearer))
+        .andExpect(status().isPayloadTooLarge())
+        .andExpect(jsonPath("$.code").value("UPLOAD_TOO_LARGE"));
+    mvc.perform(
+            post(FACE_PATH)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{}")
+                .header("Authorization", bearer))
+        .andExpect(status().isUnsupportedMediaType())
+        .andExpect(jsonPath("$.code").value("UNSUPPORTED_MEDIA_TYPE"));
+    assertThat(pythonCalls.get()).isZero();
+  }
+
+  @Test
+  void faceEnrollmentTranslatesPythonFailuresWithoutExposingInternalDetails() throws Exception {
+    grantFaceEnrollment();
+    String bearer = "Bearer " + login();
+    for (int upstreamStatus : List.of(400, 422, 401, 500)) {
+      pythonStatus = upstreamStatus;
+      pythonResponse = "{\"detail\":\"private-python-path-and-password\"}";
+      mvc.perform(multipart(FACE_PATH).file(photo()).header("Authorization", bearer))
+          .andExpect(status().is(upstreamStatus == 400 || upstreamStatus == 422 ? 422 : 502))
+          .andExpect(
+              jsonPath("$.code")
+                  .value(
+                      upstreamStatus == 400 || upstreamStatus == 422
+                          ? "FACE_REJECTED"
+                          : "FACE_SERVICE_ERROR"))
+          .andExpect(jsonPath("$.traceId").isNotEmpty())
+          .andExpect(
+              content()
+                  .string(
+                      org.hamcrest.Matchers.not(
+                          org.hamcrest.Matchers.containsString("private-python"))));
+    }
+    pythonStatus = 200;
+    for (String response :
+        List.of("{", "{}", "{\"status\":\"success\",\"result\":{\"identifier\":\"\"}}")) {
+      pythonResponse = response;
+      mvc.perform(multipart(FACE_PATH).file(photo()).header("Authorization", bearer))
+          .andExpect(status().isBadGateway())
+          .andExpect(jsonPath("$.code").value("FACE_SERVICE_ERROR"));
+    }
+    assertThat(pythonCalls.get()).isEqualTo(7);
+  }
+
+  @Test
+  void faceEnrollmentTimesOutWithoutRetryingTheSave() throws Exception {
+    grantFaceEnrollment();
+    pythonDelay = 2000;
+    mvc.perform(multipart(FACE_PATH).file(photo()).header("Authorization", "Bearer " + login()))
+        .andExpect(status().isGatewayTimeout())
+        .andExpect(jsonPath("$.code").value("FACE_SERVICE_TIMEOUT"));
+    assertThat(pythonCalls.get()).isEqualTo(1);
   }
 
   private String login() throws Exception {
