@@ -14,6 +14,8 @@ services:
       JWT_PUBLIC_KEY: file:/run/secrets/jwt_public_key
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000}
       API_DOCS_ENABLED: ${API_DOCS_ENABLED:-false}
+      FACE_SERVICE_URL: ${FACE_SERVICE_DOCKER_URL:-http://host.docker.internal:8000}
+      FACE_ENTERPRISE_ID: ${FACE_ENTERPRISE_ID:-portfolio}
       BOOTSTRAP_ADMIN_ENABLED: ${BOOTSTRAP_ADMIN_ENABLED:-false}
       BOOTSTRAP_ADMIN_NAME: ${BOOTSTRAP_ADMIN_NAME:-Administrador}
       BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-}
