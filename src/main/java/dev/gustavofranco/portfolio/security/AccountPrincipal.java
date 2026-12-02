@@ -16,6 +16,7 @@ public final class AccountPrincipal implements UserDetails {
   private final String email;
   private final transient String password;
   private final boolean enabled;
+  private final boolean faceCollected;
   private final Set<String> roles;
   private final Set<String> permissions;
 
@@ -25,6 +26,7 @@ public final class AccountPrincipal implements UserDetails {
       String email,
       String password,
       boolean enabled,
+      boolean faceCollected,
       Set<String> roles,
       Set<String> permissions) {
     this.id = id;
@@ -32,6 +34,7 @@ public final class AccountPrincipal implements UserDetails {
     this.email = email;
     this.password = password;
     this.enabled = enabled;
+    this.faceCollected = faceCollected;
     this.roles = Set.copyOf(roles);
     this.permissions = Set.copyOf(permissions);
   }

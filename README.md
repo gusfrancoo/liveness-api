@@ -69,6 +69,9 @@ O `.env` é lido pelo Compose e pelo Spring; variáveis de ambiente do processo 
 | GET | `/api/v1/users/me/face/operations/{operationId}` | Consulta de status restrita ao dono da operação. |
 | GET | `/api/v1/users/me/face/operations/latest` | Última operação da conta, para recuperar o acompanhamento. |
 
+O perfil inclui `faceCollected`, que indica coleta facial confirmada pelo Python.
+A migration V5 adiciona a flag e recupera operações concluídas existentes.
+
 Login recebe `{"email":"...","password":"..."}`. JWT RSA/RS256 com duração padrão de 2 horas. Não há refresh token nem endpoint de revogação individual. Desativação da conta e remoção das permissões são verificadas no banco a cada chamada.
 
 `/users/me` retorna id, nome, email, perfis e permissões efetivas. A API nunca devolve hash de senha. ADMIN é um registro do banco e recebe permissões explícitas; não existe bypass universal por nome de perfil.

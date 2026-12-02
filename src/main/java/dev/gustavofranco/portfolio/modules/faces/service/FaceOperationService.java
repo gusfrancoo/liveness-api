@@ -6,6 +6,7 @@ import dev.gustavofranco.portfolio.modules.faces.entity.*;
 import dev.gustavofranco.portfolio.modules.faces.exception.FaceEnrollmentException;
 import dev.gustavofranco.portfolio.modules.faces.mapper.FaceMapper;
 import dev.gustavofranco.portfolio.modules.faces.repository.FaceOperationRepository;
+import dev.gustavofranco.portfolio.modules.users.repository.UserRepository;
 import dev.gustavofranco.portfolio.security.AccountDetailsService;
 import dev.gustavofranco.portfolio.security.AccountPrincipal;
 import java.time.Instant;
@@ -24,17 +25,20 @@ public class FaceOperationService {
   private final FaceMapper mapper;
   private final FaceServiceProperties properties;
   private final AccountDetailsService accounts;
+  private final UserRepository users;
 
   @Autowired
   public FaceOperationService(
       FaceOperationRepository operations,
       FaceMapper mapper,
       FaceServiceProperties properties,
-      AccountDetailsService accounts) {
+      AccountDetailsService accounts,
+      UserRepository users) {
     this.operations = operations;
     this.mapper = mapper;
     this.properties = properties;
     this.accounts = accounts;
+    this.users = users;
   }
 
   @Transactional
@@ -127,6 +131,7 @@ public class FaceOperationService {
           if (operation.getStatus() == FaceProcessingStatus.PROCESSING
               || operation.getStatus() == FaceProcessingStatus.UNKNOWN) {
             operation.finish(FaceProcessingStatus.COMPLETED, identifier, null);
+            users.findById(operation.getUserId()).orElseThrow().markFaceCollected();
           }
         });
   }

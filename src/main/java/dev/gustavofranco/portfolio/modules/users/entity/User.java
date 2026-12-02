@@ -26,6 +26,9 @@ public class User extends AuditedEntity {
   @Column(nullable = false)
   private boolean active = true;
 
+  @Column(nullable = false)
+  private boolean faceCollected;
+
   @ManyToMany(fetch = FetchType.LAZY)
   @JoinTable(
       name = "user_roles",
@@ -38,5 +41,9 @@ public class User extends AuditedEntity {
     this.email = email;
     this.passwordHash = passwordHash;
     this.roles.add(role);
+  }
+
+  public void markFaceCollected() {
+    faceCollected = true;
   }
 }

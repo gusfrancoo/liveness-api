@@ -215,3 +215,31 @@ preservadas. O frontend ja integrado nao precisou de alteracoes nesta refatoraca
 
 Validacao: mvnw.cmd -o -B -ntp spotless:apply verify com JDK 21 e Docker:
 BUILD SUCCESS; 26 testes, zero falhas, erros ou pulados. Sem commits.
+
+## Flag de coleta facial no perfil - 02/12/2026
+
+Adicionada users.face_collected pela migration V5, com padrao false e backfill
+para usuarios com operacoes COMPLETED existentes. UserResponse expoe faceCollected;
+o valor e carregado do banco no AccountPrincipal e mapeado por MapStruct, sem
+confiar em dados enviados pelo frontend ou claims antigas.
+FaceOperationService.complete marca a flag na mesma transacao que conclui a
+operacao. PENDING/PROCESSING/FAILED/UNKNOWN nao confirmam coleta; uma falha em
+novo cadastro nao apaga uma coleta anterior. O significado independe da origem
+da imagem: foto simples hoje, captura com prova de vida futuramente.
+
+Frontend atualizado com contrato e indicador em Dados do perfil/Coleta facial.
+Ao observar COMPLETED, atualiza o perfil via Auth.js uma vez por operacao; ao
+abrir Dados do perfil com false, atualiza uma vez para recuperar conclusao fora
+da tela. Nenhum valor de flag e aceito do cliente, e nao ha nova regra de bloqueio
+ou permissao baseada apenas nessa flag.
+
+Validacao: mvnw.cmd -o -B -ntp spotless:apply clean verify com JDK 21 e Docker:
+BUILD SUCCESS; 28 testes, zero falhas, erros ou pulados. Cobertos falso antes de
+concluir, verdadeiro apos sucesso usando o mesmo token, campo forjado ignorado,
+falso apos rejeicao/timeout, preservacao de coleta anterior e upgrade V4 -> V5
+em schema isolado para recuperar somente operacoes confirmadas.
+Frontend: TypeScript, lint e build aprovados; sem validacao visual nesta entrega.
+
+Limite: coletas antigas somente no Milvus, sem operacao COMPLETED no Java,
+nao sao inferidas pelo backfill. A API local precisa ser reiniciada para aplicar
+V5; os testes usaram PostgreSQL isolado. Nenhuma alteracao no Python ou commit.

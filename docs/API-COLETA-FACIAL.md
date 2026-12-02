@@ -52,6 +52,22 @@ ou consulta usa ApiErrorResponse. A foto nao aparece na resposta.
 
 ## Estados
 
+O perfil GET /api/v1/users/me inclui faceCollected, persistido em users.face_collected.
+O valor representa uma coleta facial confirmada, independentemente de a imagem
+vir da foto simples atual ou de uma futura captura com prova de vida.
+Receber a foto, criar PENDING ou iniciar PROCESSING nao muda a flag. O service
+marca true na mesma transacao que grava COMPLETED, apos sucesso confirmado do
+Python. FAILED/UNKNOWN nao marcam coleta e nao apagam uma coleta anterior.
+A flag e informativa: nao altera permissoes ou bloqueia, sozinha, uma nova coleta.
+
+A migration V5 inicializa false e recupera true de operacoes COMPLETED existentes.
+Cadastros antigos presentes somente no Milvus, sem historico de operacao no Java,
+nao podem ser inferidos por essa migration e precisam de conciliacao especifica.
+O frontend exibe o estado em Dados do perfil e na secao Coleta facial. Ao observar
+COMPLETED no polling, atualiza a sessao/perfil via Auth.js. Ao abrir Dados do perfil
+com flag false, atualiza o perfil uma vez, pois a coleta pode ter terminado fora
+daquela tela. O navegador nao informa nem decide o valor da flag.
+
 | Status | Significado |
 | --- | --- |
 | PENDING | Foto persistida, aguardando o worker |

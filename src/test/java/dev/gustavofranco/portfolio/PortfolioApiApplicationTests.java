@@ -23,6 +23,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.DefaultApplicationArguments;
@@ -191,6 +192,7 @@ class PortfolioApiApplicationTests {
                     .param("external_user_id", "forged-user")
                     .param("name", "forged-name")
                     .param("id_enterprise", "forged-enterprise")
+                    .param("faceCollected", "true")
                     .header("Authorization", "Bearer " + token)
                     .header("Origin", "http://localhost:3000"))
             .andExpect(status().isAccepted())
@@ -204,7 +206,13 @@ class PortfolioApiApplicationTests {
             .getContentAsString();
     String operationId = mapper.readTree(accepted).get("operationId").asString();
     assertThat(pythonCalls.get()).isZero();
+    mvc.perform(get("/api/v1/users/me").header("Authorization", "Bearer " + token))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.faceCollected").value(false));
     worker.processNext();
+    mvc.perform(get("/api/v1/users/me").header("Authorization", "Bearer " + token))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.faceCollected").value(true));
     mvc.perform(
             get(FACE_PATH + "/operations/" + operationId)
                 .header("Authorization", "Bearer " + token))
@@ -341,6 +349,9 @@ class PortfolioApiApplicationTests {
           .andExpect(jsonPath("$.errorCode").value("FACE_SERVICE_ERROR"));
     }
     assertThat(pythonCalls.get()).isEqualTo(7);
+    mvc.perform(get("/api/v1/users/me").header("Authorization", bearer))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.faceCollected").value(false));
   }
 
   @Test
@@ -359,6 +370,78 @@ class PortfolioApiApplicationTests {
         .andExpect(jsonPath("$.code").value("FACE_OPERATION_ACTIVE"));
     worker.processNext();
     assertThat(pythonCalls.get()).isEqualTo(1);
+    mvc.perform(get("/api/v1/users/me").header("Authorization", bearer))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.faceCollected").value(false));
+  }
+
+  @Test
+  void failedNewCollectionDoesNotClearPreviouslyCollectedFace() throws Exception {
+    grantFaceEnrollment();
+    String bearer = "Bearer " + login();
+    submitOperation(bearer);
+    worker.processNext();
+    mvc.perform(get("/api/v1/users/me").header("Authorization", bearer))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.faceCollected").value(true));
+
+    pythonStatus = 400;
+    pythonResponse = "{\"detail\":\"Nenhuma face detectada\"}";
+    submitOperation(bearer);
+    worker.processNext();
+    mvc.perform(get(FACE_PATH + "/operations/latest").header("Authorization", bearer))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.status").value("FAILED"));
+    mvc.perform(get("/api/v1/users/me").header("Authorization", bearer))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.faceCollected").value(true));
+  }
+
+  @Test
+  void migrationMarksOnlyUsersWithPreviouslyCompletedOperationsAsCollected() {
+    String schema = "face_flag_upgrade_test";
+    var source = Objects.requireNonNull(jdbc.getDataSource());
+    try {
+      Flyway.configure()
+          .dataSource(source)
+          .schemas(schema)
+          .defaultSchema(schema)
+          .target("4")
+          .load()
+          .migrate();
+
+      UUID collected = UUID.randomUUID();
+      UUID uncertain = UUID.randomUUID();
+      for (UUID userId : List.of(collected, uncertain)) {
+        jdbc.update(
+            "insert into face_flag_upgrade_test.users (id, name, email, password_hash, active, created_at, updated_at) values (?, 'Test', ?, 'unused', true, now(), now())",
+            userId,
+            userId + "@example.test");
+        jdbc.update(
+            "insert into face_flag_upgrade_test.face_processing_operations (id, user_id, request_key, user_name, status, content_type, identifier, created_at, updated_at) values (?, ?, ?, 'Test', ?, 'image/png', ?, now(), now())",
+            UUID.randomUUID(),
+            userId,
+            UUID.randomUUID(),
+            userId.equals(collected) ? "COMPLETED" : "UNKNOWN",
+            userId.equals(collected) ? "legacy-confirmed" : null);
+      }
+
+      Flyway.configure().dataSource(source).schemas(schema).defaultSchema(schema).load().migrate();
+      assertThat(
+              jdbc.queryForObject(
+                  "select face_collected from face_flag_upgrade_test.users where id = ?",
+                  Boolean.class,
+                  collected))
+          .isTrue();
+      assertThat(
+              jdbc.queryForObject(
+                  "select face_collected from face_flag_upgrade_test.users where id = ?",
+                  Boolean.class,
+                  uncertain))
+          .isFalse();
+    } finally {
+      jdbc.execute("drop schema if exists face_flag_upgrade_test cascade");
+    }
   }
 
   private String submitOperation(String bearer) throws Exception {
@@ -575,6 +658,7 @@ class PortfolioApiApplicationTests {
             jsonPath("$.id")
                 .value(users.findByEmail("admin@example.test").orElseThrow().getId().toString()))
         .andExpect(jsonPath("$.name").value("Test Admin"))
+        .andExpect(jsonPath("$.faceCollected").value(false))
         .andExpect(jsonPath("$.email").value("admin@example.test"))
         .andExpect(jsonPath("$.roles[0]").value("ADMIN"))
         .andExpect(jsonPath("$.permissions[0]").value("account:read"))

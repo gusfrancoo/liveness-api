@@ -43,6 +43,7 @@ public class AccountDetailsService implements UserDetailsService {
         user.getEmail(),
         user.getPasswordHash(),
         user.isActive(),
+        user.isFaceCollected(),
         roles.findRoleCodes(user.getId()),
         roles.findPermissionCodes(user.getId()));
   }
