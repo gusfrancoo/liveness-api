@@ -13,6 +13,10 @@ spring:
       ddl-auto: validate
   flyway:
     enabled: true
+  servlet:
+    multipart:
+      max-file-size: 5MB
+      max-request-size: 6MB
 server:
   address: ${SERVER_ADDRESS:127.0.0.1}
   port: ${SERVER_PORT:8081}
@@ -33,6 +37,11 @@ springdoc:
   swagger-ui:
     enabled: ${API_DOCS_ENABLED:false}
 app:
+  faces:
+    base-url: ${FACE_SERVICE_URL:http://localhost:8000}
+    enterprise-id: ${FACE_ENTERPRISE_ID:portfolio}
+    connect-timeout: 5s
+    read-timeout: 60s
   jwt:
     issuer: portfolio-api
     audience: portfolio-web
