@@ -14,6 +14,7 @@ import org.springframework.security.core.AuthenticationException;
 import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.multipart.support.MissingServletRequestPartException;
 
@@ -40,7 +41,10 @@ public class GlobalExceptionHandler {
                 HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", "Dados invalidos.", request, fields));
   }
 
-  @ExceptionHandler(HttpMessageNotReadableException.class)
+  @ExceptionHandler({
+    HttpMessageNotReadableException.class,
+    MethodArgumentTypeMismatchException.class
+  })
   ResponseEntity<ApiErrorResponse> malformed(HttpServletRequest request) {
     return response(
         HttpStatus.BAD_REQUEST, "INVALID_REQUEST", "Corpo da requisicao invalido.", request);

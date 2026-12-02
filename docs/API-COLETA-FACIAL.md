@@ -1,112 +1,135 @@
-# API de coleta facial por foto
+# API de coleta facial com operacao persistida
 
-Fluxo: frontend -> API Java autenticada -> Python POST /api/save -> Milvus.
-O Java aplica o escopo da conta e normaliza os erros; o processamento e
-armazenamento vetorial continuam no Python.
+O fluxo agora separa o recebimento da foto de seu processamento:
 
-## Contrato do frontend
-
-POST /api/v1/users/me/face
-
-- Authorization: Bearer <accessToken>.
-- Content-Type: multipart/form-data, com boundary gerado pelo navegador.
-- Campo obrigatorio: selfie, arquivo JPEG ou PNG, nao vazio, ate 5 MB.
-- Permissao: faces:register, concedida explicitamente ao ADMIN pela migration V3.
-- Sucesso: HTTP 201, corpo {"identifier":"identificador-retornado-pelo-python"}.
-
-```typescript
-const form = new FormData();
-form.append("selfie", photoBlob, "selfie.jpg");
-const response = await fetch(`${apiBaseUrl}/api/v1/users/me/face`, {
-  method: "POST",
-  headers: { Authorization: `Bearer ${accessToken}` },
-  body: form,
-});
+```text
+POST foto -> PostgreSQL/PENDING -> HTTP 202
+Worker Java -> PROCESSING -> Python /api/save -> Milvus
+GET status -> COMPLETED, FAILED ou UNKNOWN
 ```
 
-Nao definir manualmente o Content-Type no fetch: o navegador inclui o boundary.
-O exemplo e o contrato para integracao; o frontend nao foi alterado nesta entrega.
-O frontend atual ja possui sendFacePhoto com multipart selfie, JPEG e Bearer,
-compativel com esta rota. Para habilitar o envio, a secao do perfil precisa usar
-<FaceEnrollment endpoint="/api/v1/users/me/face" /> em vez de omitir endpoint.
-O Java valida tamanho e MIME declarado; decodificacao, deteccao e validade facial
-continuam a cargo do processamento Python.
+## Contrato HTTP
 
-## Chamada ao Python
+Todas as rotas Java exigem Bearer JWT, conta ativa e permissao faces:register.
+A identidade vem do principal, nunca de campos enviados pelo cliente.
 
-O Java envia multipart para POST /api/save com:
+| Metodo | Rota | Resultado |
+| --- | --- | --- |
+| POST | /api/v1/users/me/face | 202 com a operacao persistida |
+| GET | /api/v1/users/me/face/operations/{operationId} | 200 com o estado; 404 para ID inexistente ou de outra conta |
+| GET | /api/v1/users/me/face/operations/latest | 200 com a ultima operacao da conta; 404 quando ainda nao existe |
 
-| Campo | Origem |
+O POST recebe multipart/form-data, campo selfie, JPEG/PNG nao vazio de ate 5 MB.
+A requisicao inteira tem limite de 6 MB. O Java valida tamanho e MIME declarado;
+decodificacao e validade facial continuam no Python.
+
+O header opcional Idempotency-Key recebe um UUID. O frontend cria uma chave por
+foto e a reutiliza ao repetir o envio dessa mesma foto. Para a mesma conta/chave,
+o servidor devolve a operacao existente, inclusive se ela ja terminou, sem chamar
+o Python novamente. Nao reutilizar a chave para outra foto. Sem esse header, cada
+envio recebe uma nova chave. Uma operacao ativa ou UNKNOWN bloqueia outra chave
+para a mesma conta com 409. Nao ha retry automatico do cadastro no Python.
+
+A resposta do POST inclui Location da consulta e Retry-After: 5. Exemplo:
+
+```json
+{
+  "operationId": "ea072d66-d954-4cf1-907e-d2ce449f6986",
+  "status": "PENDING",
+  "identifier": null,
+  "errorCode": null,
+  "createdAt": "2026-12-02T18:00:00Z",
+  "updatedAt": "2026-12-02T18:00:00Z",
+  "startedAt": null,
+  "finishedAt": null
+}
+```
+
+Uma repeticao com a mesma chave pode devolver estado final no proprio 202.
+GET retorna esse mesmo contrato. Falha no processamento aparece no corpo da
+operacao consultada, com HTTP 200; falha de autenticacao, autorizacao, admissao
+ou consulta usa ApiErrorResponse. A foto nao aparece na resposta.
+
+## Estados
+
+| Status | Significado |
 | --- | --- |
-| selfie | Bytes recebidos, com nome tecnico selfie.jpg ou selfie.png |
-| external_user_id | UUID da conta autenticada, carregada do banco |
-| name | Nome atual da conta autenticada |
-| id_enterprise | FACE_ENTERPRISE_ID configurado no servidor |
+| PENDING | Foto persistida, aguardando o worker |
+| PROCESSING | Worker chamou o Python e esta esperando a resposta |
+| COMPLETED | Python confirmou sucesso; identifier foi salvo |
+| FAILED | Foto rejeitada pelo Python ou permissao removida antes da execucao |
+| UNKNOWN | Comunicacao interrompida, resposta invalida ou trabalho interrompido; o Python pode ter salvado |
 
-Campos de identidade enviados pelo frontend nao sao usados. O portfolio ainda
-nao possui dominio de empresas; portfolio e o contexto padrao configuravel,
-sem criar tabela/tenant ficticio. Para reencontrar cadastros anteriores, alinhar
-esse contexto e os identificadores com os dados ja existentes no Milvus.
+UNKNOWN interrompe o polling e bloqueia novos cadastros para a conta ate conferir
+o resultado. A reconciliacao administrativa com o Milvus nao esta implementada.
+Nao transformar UNKNOWN em FAILED apenas para reenviar: isso pode duplicar dados.
 
-O Java nao salva a imagem, embeddings ou um novo registro de face no PostgreSQL.
-O identificador retornado e o gerado pelo Python para o cadastro no Milvus.
-O Python atual cria um cadastro em cada chamada; nao ha substituicao automatica
-nem garantia de idempotencia. Nao reenviar automaticamente apos falha ou timeout:
-o salvamento pode ter acontecido antes da falha na resposta.
+## Execucao e persistencia
+
+FaceController recebe apenas o cadastro (POST). FaceOperationController expoe
+as consultas de status (GET), mantendo as mesmas URLs do contrato acima.
+O worker chama FaceOperationService.findAndStartNextPendingOperation(): esse
+metodo busca a proxima pendente por FaceOperationRepository.findNextPendingForUpdate(),
+revalida a conta e marca PROCESSING antes de devolver o trabalho ao worker.
+
+A migration V4 cria face_processing_operations. O registro contem usuario,
+chave do envio, status, datas, resultado/erro, MIME e foto temporaria em bytea.
+O payload e removido logicamente quando a operacao chega a um estado final.
+As consultas de status usam projecao que nao seleciona a foto.
+Registros de acompanhamento permanecem no banco; nao foi adicionada politica de
+expurgo do historico nem garantia de remocao fisica de backups.
+
+FaceProcessingWorker roda em um ThreadPoolTaskScheduler dedicado, com uma thread
+por instancia Java. Ele verifica a fila a cada segundo quando esta livre e
+processa uma operacao por vez. A fila tem limite padrao de 20 pendentes; exceder
+esse limite retorna 503 FACE_QUEUE_FULL antes de aceitar o cadastro.
+
+FaceOperationService usa transacoes curtas. Uma trava transacional PostgreSQL
+serializa admissao/deduplicacao, e FOR UPDATE SKIP LOCKED impede dois workers de
+assumirem a mesma operacao. A chamada HTTP ao Python ocorre fora da transacao.
+Conta ativa e permissao atual sao revalidadas ao retirar o trabalho da fila.
+
+Pendentes podem continuar apos reinicio porque a foto esta no banco. Uma operacao
+ja PROCESSING nao e reenviada automaticamente: apos seu prazo de processamento
+(timeout de conexao + resposta + 30 segundos), passa a UNKNOWN na proxima rodada
+do worker. Uma resposta de sucesso tardia do worker original ainda pode confirmar
+COMPLETED. Isso nao e uma garantia de execucao exatamente uma vez no Python.
 
 ## Configuracao
 
-Na IDE/Maven, o Java usa FACE_SERVICE_URL, padrao http://localhost:8000.
-FACE_ENTERPRISE_ID tem padrao portfolio. Os exemplos estao em .env.example.
-O servico Python deve ser iniciado separadamente com seus modelos e Milvus.
-Confirmar a porta em que o Uvicorn foi iniciado e ajustar FACE_SERVICE_URL se preciso.
+- FACE_SERVICE_URL: endereco do Python na IDE; padrao http://localhost:8000.
+- FACE_SERVICE_DOCKER_URL: endereco usado pelo Compose; padrao http://host.docker.internal:8000.
+- FACE_ENTERPRISE_ID: contexto enviado ao Python; padrao portfolio.
+- FACE_PROCESSING_TIMEOUT: espera Java/Python; padrao 10m, ajustavel conforme medicao.
+- FACE_PENDING_LIMIT: quantidade maxima de pendentes; padrao 20.
 
-Com Java no Docker Desktop, compose.yaml usa FACE_SERVICE_DOCKER_URL, padrao
-http://host.docker.internal:8000, para alcancar o Python executado no Windows.
-Se o Python estiver em outra rede/host, configurar o endereco correspondente.
-Timeout de conexao: 5 segundos; resposta: 60 segundos, em app.faces.
+O worker envia selfie, external_user_id (UUID da conta como texto), name e
+id_enterprise ao POST /api/save. O Python e seus modelos/Milvus continuam sendo
+iniciados separadamente. Seu endpoint atual nao valida o JWT Java e deve ficar
+restrito ao ambiente interno/local. O Python nao foi alterado nesta entrega.
 
-O token JWT do usuario nao e repassado ao Python. O POST /api/save atual nao
-aplica o helper de Basic Auth existente: esta entrega preserva essa API e nao
-afirma que o Python ficou protegido pelo JWT do Java. Manter esse servico restrito
-ao ambiente interno/local; autenticacao entre servicos fica para uma entrega propria.
+## Frontend e polling
 
-## Erros
+O navegador usa o BFF Next.js com cookie Auth.js; o JWT Java continua somente no
+servidor. O BFF agora aceita 202 e expoe a consulta de operacoes. Ao abrir a secao,
+o frontend consulta latest; isso recupera o andamento apos F5 sem salvar imagens
+ou tokens no storage.
 
-Todos usam ApiErrorResponse, incluindo code, message, path e traceId.
+TanStack Query acompanha apenas PENDING/PROCESSING: intervalos-base de 5, 10 e
+15 segundos conforme a idade da operacao, com variacao aleatoria de 10%. Consultas
+sao deduplicadas pela query da conta; nao ha consultas sobrepostas do timer. O
+polling pausa com a aba oculta, para nos estados finais e em 401/403, e limita o
+acompanhamento automatico a 15 minutos. A consulta manual continua disponivel.
+Falha de rede ao consultar nao significa falha da operacao. Recarregar a tela pode
+consultar novamente, mas nao reinicia automaticamente uma janela ja expirada.
+O limite de acompanhamento nao cancela o processamento no servidor.
 
-| HTTP | Situacao / code |
-| --- | --- |
-| 400 | Parte ausente (INVALID_REQUEST) ou foto vazia/ilegivel no upload (INVALID_FACE_PHOTO) |
-| 401 | Token ausente/invalido ou conta inativa |
-| 403 | Sem faces:register; ADMIN nao possui bypass |
-| 413 | Foto acima de 5 MB ou requisicao multipart acima de 6 MB (UPLOAD_TOO_LARGE) |
-| 415 | MIME da foto diferente de JPEG/PNG ou requisicao com tipo incorreto |
-| 422 | Python rejeitou o processamento com 400/422 (FACE_REJECTED) |
-| 502 | Falha HTTP ou resposta inesperada do Python (FACE_SERVICE_ERROR) |
-| 503 | Falha de conexao com Python (FACE_SERVICE_UNAVAILABLE) |
-| 504 | Timeout no Python (FACE_SERVICE_TIMEOUT) |
+## Validacao e limites
 
-Mensagens internas, caminhos e corpos de erro do Python nao sao expostos.
-Nao ha retry automatico do POST nem log de imagem ou credenciais.
-
-## Organizacao para estudo
-
-1. FaceController.save adapta o multipart HTTP e delega ao service.
-2. FaceEnrollmentService.save aplica permissao, valida o upload e usa a conta autenticada.
-3. FaceProcessingClient.send coordena a chamada. createMultipart monta os campos;
-   createPhotoPart prepara arquivo e headers; sendSaveRequest executa o HTTP;
-   validateResponse verifica o retorno; httpFailure e connectionFailure traduzem erros.
-4. FaceMapper converte o retorno Python para FaceEnrollmentResponse usando MapStruct.
-5. GlobalExceptionHandler usa o mesmo ApiErrorResponse das demais rotas.
-6. V3 adiciona a permissao relacional e a associa explicitamente ao ADMIN.
-
-AccountPrincipal nao e um campo enviado pelo frontend. O frontend envia o Bearer
-token e a selfie. O Spring valida o JWT, extrai seu subject e, por meio de
-CurrentAccountJwtConverter/AccountDetailsService, carrega a conta e as permissoes
-atuais no banco. @AuthenticationPrincipal injeta esse objeto no controller.
-
-Nao implementa comparacao, sessao de prova de vida, substituicao de cadastro ou
-mudancas no login. A verificacao Java usa PostgreSQL Testcontainers e um servidor
-HTTP de teste para o Python; isso nao comprova inferencia nem persistencia no
-Milvus real. Esses testes operacionais exigem o Python e seus modelos rodando.
+Os testes Java usam PostgreSQL real/Testcontainers e servidor HTTP de teste no
+lugar do Python. Incluem fila limitada, isolamento por conta, consultas durante
+processamento, limpeza da foto, expiracao de trabalho interrompido, falhas,
+permissao atual, idempotencia e admissao concorrente.
+O frontend possui testes da politica de polling, alem de TypeScript/lint/build.
+Isso nao comprova inferencia real, persistencia no Milvus nem validacao visual.
+Comparacao facial e prova de vida permanecem fora desta entrega.

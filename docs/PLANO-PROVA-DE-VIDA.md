@@ -8,6 +8,10 @@ orquestracao do cadastro por foto. Essa entrega antecipa somente a parte backend
 da etapa 3, sem declarar concluidas as etapas 1 e 2, o frontend ou a prova de vida.
 Contrato e limites em [API-COLETA-FACIAL.md](./API-COLETA-FACIAL.md).
 
+Incremento posterior: o cadastro simples usa operacao persistida, worker Java e
+polling no frontend. Isso resolve o acompanhamento da espera; nao implementa
+comparacao, deteccao de fraude ou prova de vida.
+
 ## Objetivo
 
 Permitir cadastrar o rosto pelo perfil com foto simples ou com prova de vida,

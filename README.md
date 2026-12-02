@@ -65,7 +65,9 @@ O `.env` é lido pelo Compose e pelo Spring; variáveis de ambiente do processo 
 | GET | `/actuator/health` | Público, sem detalhes internos. |
 | POST | `/api/v1/auth/login` | Email e senha; retorna `tokenType`, `accessToken`, `expiresIn`. |
 | GET | `/api/v1/users/me` | Bearer JWT e permissão `account:read`. |
-| POST | `/api/v1/users/me/face` | Bearer JWT e `faces:register`; multipart `selfie` JPEG/PNG até 5 MB. |
+| POST | `/api/v1/users/me/face` | Bearer JWT e `faces:register`; multipart `selfie` até 5 MB; retorna 202 com operação. |
+| GET | `/api/v1/users/me/face/operations/{operationId}` | Consulta de status restrita ao dono da operação. |
+| GET | `/api/v1/users/me/face/operations/latest` | Última operação da conta, para recuperar o acompanhamento. |
 
 Login recebe `{"email":"...","password":"..."}`. JWT RSA/RS256 com duração padrão de 2 horas. Não há refresh token nem endpoint de revogação individual. Desativação da conta e remoção das permissões são verificadas no banco a cada chamada.
 

@@ -66,6 +66,8 @@ public class SecurityConfiguration {
                 .authenticated()
                 .requestMatchers(HttpMethod.POST, "/api/v1/users/me/face")
                 .authenticated()
+                .requestMatchers(HttpMethod.GET, "/api/v1/users/me/face/operations/**")
+                .authenticated()
                 .anyRequest()
                 .denyAll())
         .exceptionHandling(ex -> ex.authenticationEntryPoint(errors).accessDeniedHandler(errors))
@@ -82,7 +84,7 @@ public class SecurityConfiguration {
     var cors = new CorsConfiguration();
     cors.setAllowedOrigins(properties.allowedOrigins());
     cors.setAllowedMethods(List.of("GET", "POST", "OPTIONS"));
-    cors.setAllowedHeaders(List.of("Authorization", "Content-Type"));
+    cors.setAllowedHeaders(List.of("Authorization", "Content-Type", "Idempotency-Key"));
     cors.setExposedHeaders(List.of("X-Request-Id"));
     cors.setAllowCredentials(false);
     var source = new UrlBasedCorsConfigurationSource();

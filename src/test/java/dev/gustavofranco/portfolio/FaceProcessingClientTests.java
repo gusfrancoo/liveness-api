@@ -28,7 +28,8 @@ class FaceProcessingClientTests {
             URI.create("http://127.0.0.1:" + unusedPort),
             "portfolio",
             Duration.ofSeconds(1),
-            Duration.ofSeconds(1));
+            Duration.ofSeconds(1),
+            20);
     var factory =
         new JdkClientHttpRequestFactory(
             HttpClient.newBuilder().connectTimeout(properties.connectTimeout()).build());

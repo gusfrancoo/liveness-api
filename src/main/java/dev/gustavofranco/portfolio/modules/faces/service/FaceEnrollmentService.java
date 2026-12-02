@@ -1,11 +1,10 @@
 package dev.gustavofranco.portfolio.modules.faces.service;
 
-import dev.gustavofranco.portfolio.modules.faces.client.FaceProcessingClient;
-import dev.gustavofranco.portfolio.modules.faces.dto.response.FaceEnrollmentResponse;
+import dev.gustavofranco.portfolio.modules.faces.dto.response.FaceOperationResponse;
 import dev.gustavofranco.portfolio.modules.faces.exception.FaceEnrollmentException;
-import dev.gustavofranco.portfolio.modules.faces.mapper.FaceMapper;
 import dev.gustavofranco.portfolio.security.AccountPrincipal;
 import java.io.IOException;
+import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -16,24 +15,23 @@ import org.springframework.web.multipart.MultipartFile;
 @Service
 public class FaceEnrollmentService {
 
-  private final FaceProcessingClient client;
-  private final FaceMapper mapper;
+  private final FaceOperationService operations;
 
   @Autowired
-  public FaceEnrollmentService(FaceProcessingClient client, FaceMapper mapper) {
-    this.client = client;
-    this.mapper = mapper;
+  public FaceEnrollmentService(FaceOperationService operations) {
+    this.operations = operations;
   }
 
   @PreAuthorize("hasAuthority('faces:register')")
-  public FaceEnrollmentResponse save(AccountPrincipal account, MultipartFile selfie) {
+  public FaceOperationResponse save(
+      AccountPrincipal account, MultipartFile selfie, UUID requestKey) {
     MediaType contentType = validatePhoto(selfie);
     byte[] photo = readPhoto(selfie);
-    String userId = account.getId().toString();
-
-    var response = client.send(photo, contentType, userId, account.getName());
-
-    return mapper.toResponse(response);
+    return operations.create(
+        account,
+        contentType.toString(),
+        photo,
+        requestKey == null ? UUID.randomUUID() : requestKey);
   }
 
   private MediaType validatePhoto(MultipartFile selfie) {

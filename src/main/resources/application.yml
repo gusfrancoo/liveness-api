@@ -41,7 +41,8 @@ app:
     base-url: ${FACE_SERVICE_URL:http://localhost:8000}
     enterprise-id: ${FACE_ENTERPRISE_ID:portfolio}
     connect-timeout: 5s
-    read-timeout: 60s
+    read-timeout: ${FACE_PROCESSING_TIMEOUT:10m}
+    pending-limit: ${FACE_PENDING_LIMIT:20}
   jwt:
     issuer: portfolio-api
     audience: portfolio-web

@@ -156,3 +156,62 @@ Renomeado FaceProcessingClient.save para send, com atualizacao do service, teste
 e contrato documentado. Controller e service mantem save. Sem mudanca de comportamento.
 Validacao: mvnw.cmd -o -B -ntp verify com JDK 21 e Docker: BUILD SUCCESS;
 20 testes, zero falhas, erros ou pulados. Sem commits.
+
+## Operacao facial persistida e polling - 02/12/2026
+
+Implementado recebimento assincrono: POST /api/v1/users/me/face retorna 202 com
+operationId e Location apos persistir a operacao. Migration V4 cria
+face_processing_operations com usuario, chave do envio, status, datas, resultado,
+erro e foto temporaria bytea. Consultas de status usam projecao sem a foto e sao
+restritas ao dono da operacao e a permissao faces:register.
+
+FaceProcessingWorker executa uma operacao por vez em scheduler dedicado interno,
+sem manter a requisicao do frontend aberta. Transacoes de admissao, claim e
+conclusao sao curtas; o HTTP Python roda fora delas. A fila admite ate 20 pendentes.
+A chave do envio deduplica repeticoes inclusive apos conclusao. Admissao e
+idempotencia usam trava transacional; SKIP LOCKED impede claim duplicado.
+Conta e permissao sao revalidadas antes de chamar o Python.
+
+A foto e removida logicamente nos estados finais. Pendentes persistidas podem
+ser executadas apos reinicio; PROCESSING interrompido nao e reenviado. Apos o
+prazo, passa a UNKNOWN. Timeout/resposta invalida tambem vira UNKNOWN, pois o
+Python pode ter gravado. UNKNOWN bloqueia novo cadastro ate conferir o resultado;
+reconciliacao administrativa automatica nao foi implementada. O timeout do worker
+e configuravel por FACE_PROCESSING_TIMEOUT, com padrao inicial de 10 minutos.
+
+Frontend portifolio-dev atualizado: BFF aceita 202, expoe consulta de status e
+mantem JWT Java no servidor. TanStack Query recupera latest ao abrir a secao,
+aumenta intervalos-base de 5/10/15 segundos com jitter de 10%, pausa em aba oculta,
+encerra em estado final/401/403 e limita acompanhamento automatico a 15 minutos.
+Falha de consulta nao vira falha do cadastro. Nova tentativa do mesmo envio usa
+a mesma Idempotency-Key. Nenhuma alteracao no Python.
+
+Validacao: mvnw.cmd -o -B -ntp clean verify, JDK 21 e Docker: BUILD SUCCESS;
+26 testes, zero falhas, erros ou pulados. PostgreSQL real via Testcontainers e
+servidor HTTP de teste para Python. Os testes anteriores foram adaptados para
+202/status e ampliados para consulta durante processamento, isolamento por conta,
+limite de fila, payload removido, permissao revogada, timeout sem retry, operacao
+interrompida e idempotencia, inclusive requisicoes concorrentes.
+O rebuild limpo corrigiu bytecode inconsistente em target/classes observado na
+validacao incremental; nao houve alteracao de regras de seguranca por esse motivo.
+Frontend: 4 testes da politica de polling, TypeScript, lint e build aprovados.
+
+Limites: nao executados inferencia real/Milvus, validacao visual ou teste de carga.
+Historico das operacoes permanece no banco, sem expurgo automatico nesta entrega.
+Uma thread por instancia Java; multiplas instancias podem processar operacoes
+diferentes em paralelo. Nao ha garantia exactly-once no Python nem retentativa
+cega de operacoes incertas. Contrato e explicacao em API-COLETA-FACIAL.md.
+Java local precisa ser reiniciado para aplicar V4; a validacao usou banco isolado.
+Alteracoes deixadas sem commit para revisao.
+
+## Separacao dos controllers e nomes da busca de operacoes - 02/12/2026
+
+FaceController mantem somente o POST de cadastro. FaceOperationController concentra
+os GETs latest e por operationId, sem alterar URLs ou permissoes do contrato.
+Renomeado FaceOperationService.claimNext para findAndStartNextPendingOperation,
+e a consulta do repository para findNextPendingForUpdate. Atualizados worker,
+teste e documentacao. A selecao com bloqueio e a transicao para PROCESSING foram
+preservadas. O frontend ja integrado nao precisou de alteracoes nesta refatoracao.
+
+Validacao: mvnw.cmd -o -B -ntp spotless:apply verify com JDK 21 e Docker:
+BUILD SUCCESS; 26 testes, zero falhas, erros ou pulados. Sem commits.

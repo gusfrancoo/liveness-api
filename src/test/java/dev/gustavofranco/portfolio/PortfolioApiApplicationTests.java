@@ -8,6 +8,8 @@ import com.sun.net.httpserver.HttpServer;
 import dev.gustavofranco.portfolio.config.AdminBootstrap;
 import dev.gustavofranco.portfolio.config.BootstrapProperties;
 import dev.gustavofranco.portfolio.modules.accesscontrol.repository.RoleRepository;
+import dev.gustavofranco.portfolio.modules.faces.service.FaceOperationService;
+import dev.gustavofranco.portfolio.modules.faces.service.FaceProcessingWorker;
 import dev.gustavofranco.portfolio.modules.users.repository.UserRepository;
 import jakarta.validation.Validator;
 import java.net.InetSocketAddress;
@@ -16,8 +18,10 @@ import java.nio.file.*;
 import java.security.KeyPairGenerator;
 import java.time.Instant;
 import java.util.*;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -43,7 +47,9 @@ import tools.jackson.databind.ObjectMapper;
       "app.bootstrap.enabled=true",
       "app.bootstrap.name=Test Admin",
       "app.bootstrap.email=admin@example.test",
-      "app.bootstrap.password=test-password-12345"
+      "app.bootstrap.password=test-password-12345",
+      "app.faces.worker-initial-delay=1h",
+      "app.faces.pending-limit=2"
     })
 @AutoConfigureMockMvc
 class PortfolioApiApplicationTests {
@@ -63,6 +69,8 @@ class PortfolioApiApplicationTests {
   private static volatile int pythonStatus = 200;
   private static volatile String pythonResponse;
   private static volatile long pythonDelay;
+  private static volatile CountDownLatch pythonEntered = new CountDownLatch(0);
+  private static volatile CountDownLatch pythonRelease = new CountDownLatch(0);
   @Autowired MockMvc mvc;
   @Autowired JdbcTemplate jdbc;
   @Autowired ObjectMapper mapper;
@@ -72,6 +80,8 @@ class PortfolioApiApplicationTests {
   @Autowired PasswordEncoder passwords;
   @Autowired Validator validator;
   @Autowired JwtEncoder encoder;
+  @Autowired FaceProcessingWorker worker;
+  @Autowired FaceOperationService operations;
 
   @DynamicPropertySource
   static void keys(DynamicPropertyRegistry properties) throws Exception {
@@ -88,6 +98,8 @@ class PortfolioApiApplicationTests {
           int status = pythonStatus;
           byte[] body = pythonResponse.getBytes(StandardCharsets.UTF_8);
           try {
+            pythonEntered.countDown();
+            pythonRelease.await(5, TimeUnit.SECONDS);
             Thread.sleep(pythonDelay);
             exchange.getResponseHeaders().set("Content-Type", "application/json");
             exchange.sendResponseHeaders(status, body.length);
@@ -101,7 +113,7 @@ class PortfolioApiApplicationTests {
     python.start();
     properties.add("app.faces.base-url", () -> "http://127.0.0.1:" + python.getAddress().getPort());
     properties.add("app.faces.enterprise-id", () -> "portfolio-test");
-    properties.add("app.faces.read-timeout", () -> "1s");
+    properties.add("app.faces.read-timeout", () -> "2s");
     var generator = KeyPairGenerator.getInstance("RSA");
     generator.initialize(2048);
     var pair = generator.generateKeyPair();
@@ -141,6 +153,9 @@ class PortfolioApiApplicationTests {
     pythonStatus = 200;
     pythonResponse = "{\"status\":\"success\",\"result\":{\"identifier\":\"face-reference-123\"}}";
     pythonDelay = 0;
+    pythonEntered = new CountDownLatch(0);
+    pythonRelease = new CountDownLatch(0);
+    jdbc.update("delete from face_processing_operations");
     jdbc.update("delete from user_roles");
     jdbc.update("delete from users");
     jdbc.update("delete from role_permissions");
@@ -169,18 +184,40 @@ class PortfolioApiApplicationTests {
     grantFaceEnrollment();
     String token = login();
     String userId = users.findByEmail("admin@example.test").orElseThrow().getId().toString();
+    String accepted =
+        mvc.perform(
+                multipart(FACE_PATH)
+                    .file(photo())
+                    .param("external_user_id", "forged-user")
+                    .param("name", "forged-name")
+                    .param("id_enterprise", "forged-enterprise")
+                    .header("Authorization", "Bearer " + token)
+                    .header("Origin", "http://localhost:3000"))
+            .andExpect(status().isAccepted())
+            .andExpect(header().string("Retry-After", "5"))
+            .andExpect(jsonPath("$.status").value("PENDING"))
+            .andExpect(jsonPath("$.operationId").isNotEmpty())
+            .andExpect(jsonPath("$.passwordHash").doesNotExist())
+            .andExpect(header().string("Access-Control-Allow-Origin", "http://localhost:3000"))
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+    String operationId = mapper.readTree(accepted).get("operationId").asString();
+    assertThat(pythonCalls.get()).isZero();
+    worker.processNext();
     mvc.perform(
-            multipart(FACE_PATH)
-                .file(photo())
-                .param("external_user_id", "forged-user")
-                .param("name", "forged-name")
-                .param("id_enterprise", "forged-enterprise")
-                .header("Authorization", "Bearer " + token)
-                .header("Origin", "http://localhost:3000"))
-        .andExpect(status().isCreated())
+            get(FACE_PATH + "/operations/" + operationId)
+                .header("Authorization", "Bearer " + token))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.status").value("COMPLETED"))
         .andExpect(jsonPath("$.identifier").value("face-reference-123"))
-        .andExpect(jsonPath("$.passwordHash").doesNotExist())
-        .andExpect(header().string("Access-Control-Allow-Origin", "http://localhost:3000"));
+        .andExpect(jsonPath("$.photo").doesNotExist());
+    assertThat(
+            jdbc.queryForObject(
+                "select photo is null from face_processing_operations where id = ?::uuid",
+                Boolean.class,
+                operationId))
+        .isTrue();
     assertThat(pythonCalls.get()).isEqualTo(1);
     assertThat(pythonContentType).startsWith("multipart/form-data;boundary=");
     assertThat(pythonRequest)
@@ -212,11 +249,17 @@ class PortfolioApiApplicationTests {
         .andExpect(jsonPath("$.code").value("FORBIDDEN"));
     grantFaceEnrollment();
     mvc.perform(multipart(FACE_PATH).file(photo()).header("Authorization", "Bearer " + token))
-        .andExpect(status().isCreated());
+        .andExpect(status().isAccepted());
     jdbc.update("delete from role_permissions where permission_id = ?::uuid", FACE_PERMISSION_ID);
     mvc.perform(multipart(FACE_PATH).file(photo()).header("Authorization", "Bearer " + token))
         .andExpect(status().isForbidden());
-    assertThat(pythonCalls.get()).isEqualTo(1);
+    mvc.perform(get(FACE_PATH + "/operations/latest").header("Authorization", "Bearer " + token))
+        .andExpect(status().isForbidden());
+    worker.processNext();
+    assertThat(pythonCalls.get()).isZero();
+    assertThat(
+            jdbc.queryForObject("select error_code from face_processing_operations", String.class))
+        .isEqualTo("FACE_PERMISSION_REVOKED");
   }
 
   @Test
@@ -262,17 +305,23 @@ class PortfolioApiApplicationTests {
     grantFaceEnrollment();
     String bearer = "Bearer " + login();
     for (int upstreamStatus : List.of(400, 422, 401, 500)) {
+      jdbc.update("delete from face_processing_operations");
       pythonStatus = upstreamStatus;
       pythonResponse = "{\"detail\":\"private-python-path-and-password\"}";
-      mvc.perform(multipart(FACE_PATH).file(photo()).header("Authorization", bearer))
-          .andExpect(status().is(upstreamStatus == 400 || upstreamStatus == 422 ? 422 : 502))
+      submitOperation(bearer);
+      worker.processNext();
+      mvc.perform(get(FACE_PATH + "/operations/latest").header("Authorization", bearer))
+          .andExpect(status().isOk())
           .andExpect(
-              jsonPath("$.code")
+              jsonPath("$.status")
+                  .value(upstreamStatus == 400 || upstreamStatus == 422 ? "FAILED" : "UNKNOWN"))
+          .andExpect(
+              jsonPath("$.errorCode")
                   .value(
                       upstreamStatus == 400 || upstreamStatus == 422
                           ? "FACE_REJECTED"
                           : "FACE_SERVICE_ERROR"))
-          .andExpect(jsonPath("$.traceId").isNotEmpty())
+          .andExpect(header().exists("X-Request-Id"))
           .andExpect(
               content()
                   .string(
@@ -282,10 +331,14 @@ class PortfolioApiApplicationTests {
     pythonStatus = 200;
     for (String response :
         List.of("{", "{}", "{\"status\":\"success\",\"result\":{\"identifier\":\"\"}}")) {
+      jdbc.update("delete from face_processing_operations");
       pythonResponse = response;
-      mvc.perform(multipart(FACE_PATH).file(photo()).header("Authorization", bearer))
-          .andExpect(status().isBadGateway())
-          .andExpect(jsonPath("$.code").value("FACE_SERVICE_ERROR"));
+      submitOperation(bearer);
+      worker.processNext();
+      mvc.perform(get(FACE_PATH + "/operations/latest").header("Authorization", bearer))
+          .andExpect(status().isOk())
+          .andExpect(jsonPath("$.status").value("UNKNOWN"))
+          .andExpect(jsonPath("$.errorCode").value("FACE_SERVICE_ERROR"));
     }
     assertThat(pythonCalls.get()).isEqualTo(7);
   }
@@ -293,11 +346,186 @@ class PortfolioApiApplicationTests {
   @Test
   void faceEnrollmentTimesOutWithoutRetryingTheSave() throws Exception {
     grantFaceEnrollment();
-    pythonDelay = 2000;
-    mvc.perform(multipart(FACE_PATH).file(photo()).header("Authorization", "Bearer " + login()))
-        .andExpect(status().isGatewayTimeout())
-        .andExpect(jsonPath("$.code").value("FACE_SERVICE_TIMEOUT"));
+    pythonDelay = 3000;
+    String bearer = "Bearer " + login();
+    String id = submitOperation(bearer);
+    worker.processNext();
+    mvc.perform(get(FACE_PATH + "/operations/" + id).header("Authorization", bearer))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.status").value("UNKNOWN"))
+        .andExpect(jsonPath("$.errorCode").value("FACE_SERVICE_TIMEOUT"));
+    mvc.perform(multipart(FACE_PATH).file(photo()).header("Authorization", bearer))
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("FACE_OPERATION_ACTIVE"));
+    worker.processNext();
     assertThat(pythonCalls.get()).isEqualTo(1);
+  }
+
+  private String submitOperation(String bearer) throws Exception {
+    String json =
+        mvc.perform(multipart(FACE_PATH).file(photo()).header("Authorization", bearer))
+            .andExpect(status().isAccepted())
+            .andExpect(jsonPath("$.status").value("PENDING"))
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+    return mapper.readTree(json).get("operationId").asString();
+  }
+
+  private String anotherAccountToken() {
+    UUID id = UUID.randomUUID();
+    jdbc.update(
+        "insert into users values (?, ?, ?, ?, true, now(), now())",
+        id,
+        "Other User",
+        id + "@example.test",
+        "unused-password-hash");
+    jdbc.update("insert into user_roles values (?, ?::uuid)", id, ROLE_ID);
+    return "Bearer "
+        + signedToken(
+            "portfolio-api", "portfolio-web", Instant.now().plusSeconds(300), id.toString());
+  }
+
+  @Test
+  void persistedOperationCanBePolledWhilePythonIsStillProcessingWithoutDuplicateExecution()
+      throws Exception {
+    grantFaceEnrollment();
+    String bearer = "Bearer " + login();
+    String id = submitOperation(bearer);
+    pythonEntered = new CountDownLatch(1);
+    pythonRelease = new CountDownLatch(1);
+    var running = pythonExecutor.submit(worker::processNext);
+    try {
+      assertThat(pythonEntered.await(3, TimeUnit.SECONDS)).isTrue();
+      mvc.perform(get(FACE_PATH + "/operations/" + id).header("Authorization", bearer))
+          .andExpect(status().isOk())
+          .andExpect(jsonPath("$.status").value("PROCESSING"));
+      worker.processNext();
+      assertThat(pythonCalls.get()).isEqualTo(1);
+    } finally {
+      pythonRelease.countDown();
+    }
+    running.get(5, TimeUnit.SECONDS);
+    mvc.perform(get(FACE_PATH + "/operations/latest").header("Authorization", bearer))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.status").value("COMPLETED"));
+  }
+
+  @Test
+  void operationLookupIsScopedToOwnerAndRejectsMalformedIds() throws Exception {
+    grantFaceEnrollment();
+    String bearer = "Bearer " + login();
+    String id = submitOperation(bearer);
+    mvc.perform(get(FACE_PATH + "/operations/" + id)).andExpect(status().isUnauthorized());
+    mvc.perform(get(FACE_PATH + "/operations/" + id).header("Authorization", anotherAccountToken()))
+        .andExpect(status().isNotFound())
+        .andExpect(jsonPath("$.code").value("FACE_OPERATION_NOT_FOUND"));
+    mvc.perform(get(FACE_PATH + "/operations/not-an-id").header("Authorization", bearer))
+        .andExpect(status().isBadRequest());
+    mvc.perform(
+            get(FACE_PATH + "/operations/latest").header("Authorization", anotherAccountToken()))
+        .andExpect(status().isNotFound());
+  }
+
+  @Test
+  void pendingQueueIsBoundedAndDuplicateSubmissionsAreRejected() throws Exception {
+    grantFaceEnrollment();
+    String bearer = "Bearer " + login();
+    submitOperation(bearer);
+    mvc.perform(multipart(FACE_PATH).file(photo()).header("Authorization", bearer))
+        .andExpect(status().isConflict());
+    submitOperation(anotherAccountToken());
+    mvc.perform(multipart(FACE_PATH).file(photo()).header("Authorization", anotherAccountToken()))
+        .andExpect(status().isServiceUnavailable())
+        .andExpect(jsonPath("$.code").value("FACE_QUEUE_FULL"));
+    assertThat(
+            jdbc.queryForObject("select count(*) from face_processing_operations", Integer.class))
+        .isEqualTo(2);
+    assertThat(pythonCalls.get()).isZero();
+  }
+
+  @Test
+  void expiredProcessingIsMarkedUnknownAndNeverReplayed() throws Exception {
+    grantFaceEnrollment();
+    String bearer = "Bearer " + login();
+    String id = submitOperation(bearer);
+    assertThat(operations.findAndStartNextPendingOperation()).isPresent();
+    jdbc.update(
+        "update face_processing_operations set processing_deadline = now() - interval '1 minute' where id = ?::uuid",
+        id);
+    worker.processNext();
+    mvc.perform(get(FACE_PATH + "/operations/" + id).header("Authorization", bearer))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.status").value("UNKNOWN"))
+        .andExpect(jsonPath("$.errorCode").value("PROCESSING_INTERRUPTED"));
+    assertThat(
+            jdbc.queryForObject(
+                "select photo is null from face_processing_operations where id = ?::uuid",
+                Boolean.class,
+                id))
+        .isTrue();
+    assertThat(pythonCalls.get()).isZero();
+  }
+
+  @Test
+  void repeatedSubmissionKeyReturnsSameOperationEvenAfterCompletion() throws Exception {
+    grantFaceEnrollment();
+    String bearer = "Bearer " + login();
+    String key = UUID.randomUUID().toString();
+    String first =
+        mvc.perform(
+                multipart(FACE_PATH)
+                    .file(photo())
+                    .header("Authorization", bearer)
+                    .header("Idempotency-Key", key))
+            .andExpect(status().isAccepted())
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+    String id = mapper.readTree(first).get("operationId").asString();
+    worker.processNext();
+    mvc.perform(
+            multipart(FACE_PATH)
+                .file(photo())
+                .header("Authorization", bearer)
+                .header("Idempotency-Key", key))
+        .andExpect(status().isAccepted())
+        .andExpect(jsonPath("$.operationId").value(id))
+        .andExpect(jsonPath("$.status").value("COMPLETED"));
+    worker.processNext();
+    assertThat(pythonCalls.get()).isEqualTo(1);
+    assertThat(
+            jdbc.queryForObject("select count(*) from face_processing_operations", Integer.class))
+        .isEqualTo(1);
+  }
+
+  @Test
+  void concurrentSubmissionsWithSameKeyCreateOnlyOneOperation() throws Exception {
+    grantFaceEnrollment();
+    String bearer = "Bearer " + login();
+    String key = UUID.randomUUID().toString();
+    var start = new CountDownLatch(1);
+    java.util.concurrent.Callable<String> submit =
+        () -> {
+          start.await();
+          return mvc.perform(
+                  multipart(FACE_PATH)
+                      .file(photo())
+                      .header("Authorization", bearer)
+                      .header("Idempotency-Key", key))
+              .andExpect(status().isAccepted())
+              .andReturn()
+              .getResponse()
+              .getContentAsString();
+        };
+    var first = pythonExecutor.submit(submit);
+    var second = pythonExecutor.submit(submit);
+    start.countDown();
+    assertThat(mapper.readTree(first.get(5, TimeUnit.SECONDS)).get("operationId").asString())
+        .isEqualTo(mapper.readTree(second.get(5, TimeUnit.SECONDS)).get("operationId").asString());
+    assertThat(
+            jdbc.queryForObject("select count(*) from face_processing_operations", Integer.class))
+        .isEqualTo(1);
   }
 
   private String login() throws Exception {
