@@ -29,7 +29,7 @@ Nao fazer commits sem autorizacao.
 - A metrica configurada e IP. Para vetores normalizados, o produto interno
   corresponde a similaridade de cosseno: maior score indica maior similaridade.
 - Java: login, JWT e usuario autenticado existentes; sem integracao facial.
-- Frontend portifolio-dev: secao Coleta facial no perfil ainda indisponivel.
+- Frontend liveness-web: secao Coleta facial no perfil ainda indisponivel.
 - Esta leitura nao validou pesos, inferencia, conteudo do Milvus ou captura real.
 
 ## Fluxos pretendidos

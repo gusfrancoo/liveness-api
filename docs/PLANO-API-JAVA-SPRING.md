@@ -9,7 +9,7 @@ Revisão de RBAC: usuários, perfis e permissões serão relacionais, com cinco 
 
 Criar uma API principal independente do frontend, com uma base reutilizável e apresentável em outros projetos. Priorizar entrega incremental, contratos explícitos, segurança e organização por domínio.
 
-Projeto criado: `C:\Users\gfrancop\Dev\portifolio-dev-api`, em repositório próprio, com implementação e commits autorizados pelo usuário em 17/11/2026. Etapas futuras não são automaticamente autorizadas por este planejamento.
+Projeto criado: `C:\Users\gfrancop\Dev\liveness-api`, em repositório próprio, com implementação e commits autorizados pelo usuário em 17/11/2026. Etapas futuras não são automaticamente autorizadas por este planejamento.
 
 Escopo inicial: configuração da aplicação, persistência de usuários administradores, login por email/senha, JWT, RBAC com apenas ADMIN, tratamento central de exceções e integração do frontend com essa autenticação.
 

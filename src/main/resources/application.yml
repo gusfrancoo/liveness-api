@@ -1,6 +1,6 @@
 spring:
   application:
-    name: portfolio-api
+    name: liveness-api
   config:
     import: optional:file:.env[.properties]
   datasource:

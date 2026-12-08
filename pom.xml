@@ -8,9 +8,9 @@
     <relativePath/>
   </parent>
   <groupId>dev.gustavofranco</groupId>
-  <artifactId>portifolio-dev-api</artifactId>
+  <artifactId>liveness-api</artifactId>
   <version>0.1.0-SNAPSHOT</version>
-  <name>Portfolio API</name>
+  <name>Prova de Vida API</name>
   <description>API principal com autenticacao JWT e RBAC relacional</description>
   <properties>
     <java.version>21</java.version>

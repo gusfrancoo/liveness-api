@@ -9,7 +9,7 @@ mantêm a expiração original; é necessário novo login para receber o novo pr
 
 ## Entrega inicial — 17/11/2026
 
-Repositório próprio `portifolio-dev-api`, Java 21 e Spring Boot 4.1.2, criado a partir do Spring Initializr oficial. Maven Wrapper, PostgreSQL local em Docker Compose, Flyway, Spring Security, Lombok, MapStruct, springdoc e Spotless configurados.
+Repositório próprio `liveness-api`, Java 21 e Spring Boot 4.1.2, criado a partir do Spring Initializr oficial. Maven Wrapper, PostgreSQL local em Docker Compose, Flyway, Spring Security, Lombok, MapStruct, springdoc e Spotless configurados.
 
 Implementado:
 
@@ -67,7 +67,7 @@ O README descreve execução completa e pela IDE. Python/Milvus e integração f
 
 ## Integração de login no frontend — 23/11/2026
 
-O projeto irmão `portifolio-dev` passou a consumir os contratos existentes de
+O projeto irmão `liveness-web` passou a consumir os contratos existentes de
 `POST /api/v1/auth/login` e `GET /api/v1/users/me`. Não foi necessário criar outros
 endpoints nem alterar o schema, as regras de autenticação ou o RBAC. A consulta
 `users/me` identifica a conta durante o login; a tela de perfil fica para uma etapa
@@ -179,7 +179,7 @@ Python pode ter gravado. UNKNOWN bloqueia novo cadastro ate conferir o resultado
 reconciliacao administrativa automatica nao foi implementada. O timeout do worker
 e configuravel por FACE_PROCESSING_TIMEOUT, com padrao inicial de 10 minutos.
 
-Frontend portifolio-dev atualizado: BFF aceita 202, expoe consulta de status e
+Frontend liveness-web atualizado: BFF aceita 202, expoe consulta de status e
 mantem JWT Java no servidor. TanStack Query recupera latest ao abrir a secao,
 aumenta intervalos-base de 5/10/15 segundos com jitter de 10%, pausa em aba oculta,
 encerra em estado final/401/403 e limita acompanhamento automatico a 15 minutos.
@@ -243,3 +243,9 @@ Frontend: TypeScript, lint e build aprovados; sem validacao visual nesta entrega
 Limite: coletas antigas somente no Milvus, sem operacao COMPLETED no Java,
 nao sao inferidas pelo backfill. A API local precisa ser reiniciada para aplicar
 V5; os testes usaram PostgreSQL isolado. Nenhuma alteracao no Python ou commit.
+
+## Nome do projeto - 08/12/2026
+
+Nome tecnico atualizado para liveness-api e titulo para Prova de Vida API.
+Pacotes Java, issuer/audience JWT, enterprise-id, banco e recursos Docker
+foram preservados para manter dados e compatibilidade.

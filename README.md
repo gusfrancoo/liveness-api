@@ -1,4 +1,4 @@
-# Portfolio API
+# Prova de Vida API
 
 API Java independente para autenticação JWT e controle de acesso relacional. Java 21, Spring Boot 4.1.2, Spring Security, PostgreSQL, Flyway, Lombok e MapStruct.
 
